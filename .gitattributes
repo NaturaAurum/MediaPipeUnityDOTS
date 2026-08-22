@@ -1,0 +1,12 @@
+# 네이티브 빌드 스크립트는 LF 유지 (Windows Git Bash 호환)
+*.sh text eol=lf
+*.ps1 text eol=lf
+*.bazelrc text eol=lf
+BUILD text eol=lf
+*.diff text eol=lf
+*.bzl text eol=lf
+
+# Unity 자산은 기본 처리
+*.asset text
+*.meta text
+*.unity text

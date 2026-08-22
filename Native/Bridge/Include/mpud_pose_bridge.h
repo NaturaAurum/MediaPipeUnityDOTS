@@ -27,8 +27,8 @@ typedef struct MpudPoseResult {
 } MpudPoseResult;
 
 // ABI 고정: C# MpudPoseResult와 바이트 일치해야 함. 깨지면 양쪽 static assert가 잡는다.
-_Static_assert(sizeof(MpudPose) == 1324, "MpudPose layout changed");
-_Static_assert(sizeof(MpudPoseResult) == 2664, "MpudPoseResult layout changed");
+static_assert(sizeof(MpudPose) == 1324, "MpudPose layout changed");
+static_assert(sizeof(MpudPoseResult) == 2664, "MpudPoseResult layout changed");
 
 // --- Config ---
 typedef struct MpudPoseTrackerConfig {

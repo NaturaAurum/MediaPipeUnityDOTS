@@ -1,12 +1,15 @@
-# macOS Apple Silicon 기본 설정
+# 공통
+# 기본(macOS)은 bzlmod, Windows는 build:windows 설정에서 WORKSPACE 모드로 전환한다.
 common --enable_bzlmod
 common --experimental_repository_downloader_retries=5
+common --define=MEDIAPIPE_DISABLE_GPU=1
 
+# --- macOS (기본) ---
+# 기존 BuildMacosEditor.sh가 --config 없이 동작하므로 기본 build를 macOS로 유지
 build --repo_env=RULES_PYTHON_IGNORE_ROOT_USER_ERROR=1
 build --cpu=darwin_arm64
 build --apple_platform_type=macos
 build --macos_minimum_os=10.16
-build --define=MEDIAPIPE_DISABLE_GPU=1
 # Holistic 양자화 모델이 Apple Silicon XNNPACK SME/SME2 커널에서 SIGILL로 죽으므로 제외 (NEON/I8MM/DotProd 유지)
 build --define=xnn_enable_arm_sme=false
 build --define=xnn_enable_arm_sme2=false
@@ -14,7 +17,25 @@ build --define=xnn_enable_arm_sme2=false
 # MediaPipe v1.0.0의 api3/node는 consteval을 사용하므로 C++20 필요
 build --cxxopt=-std=c++20
 build --host_cxxopt=-std=c++20
-
-# 경고 억제, visibility 제어
 build --copt=-w
 build --copt=-fvisibility=hidden
+
+# macOS config 별칭 (명시적 --config=macos 사용 시)
+build:macos --cpu=darwin_arm64
+build:macos --apple_platform_type=macos
+build:macos --macos_minimum_os=10.16
+build:macos --cxxopt=-std=c++20
+build:macos --host_cxxopt=-std=c++20
+build:macos --copt=-w
+build:macos --copt=-fvisibility=hidden
+build:macos --define=MEDIAPIPE_DISABLE_GPU=1
+
+# --- Windows ---
+# MSVC용 C++20, 경고 억제. visibility는 MSVC에서 무시됨.
+# Windows 패치(windows_opencv4_compat 등)와 external/ include 경로는 WORKSPACE 모드를 전제로 한다.
+common:windows --noenable_bzlmod
+build:windows --cxxopt=/std:c++20
+build:windows --host_cxxopt=/std:c++20
+build:windows --copt=/W0
+build:windows --define=MEDIAPIPE_DISABLE_GPU=1
+build:windows --features=-fully_static_link  # Windows 동적 링크 (DLL) 허용
