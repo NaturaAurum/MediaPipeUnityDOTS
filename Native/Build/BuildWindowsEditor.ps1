@@ -43,6 +43,11 @@ if (-not $BazelCmd) {
 }
 
 $env:HERMETIC_PYTHON_VERSION = $HermeticPythonVersion
+if (-not $env:BAZEL_SH) {
+    $candidates = @("C:\Program Files\Git\bin\bash.exe", "C:\Program Files\Git\usr\bin\bash.exe", "C:\cygwin\bin\bash.exe")
+    foreach ($c in $candidates) { if (Test-Path $c) { $env:BAZEL_SH = $c; break } }
+}
+if ($env:BAZEL_SH) { Write-Host "[Info] BAZEL_SH=$env:BAZEL_SH" }
 
 $DistDirRoot = if ($env:TEMP) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
 $DistDir = Join-Path $DistDirRoot "mediapipe-unity-bazel-distdir"
