@@ -29,18 +29,24 @@ if (Test-Path $PatchDir) {
                     Write-Host "[Patch] Skip (macos-only): $PatchName"
                     continue
                 }
-                # git apply --check
-                $null = & git apply --check $patch.FullName 2>$null
+                # git apply --check (오류 출력 억제, $ErrorActionPreference=Stop 영향 방지)
+                & git apply --check $patch.FullName 2>&1 | Out-Null
                 if ($LASTEXITCODE -eq 0) {
                     Write-Host "[Patch] Applying $PatchName"
-                    & git apply $patch.FullName
-                    if ($LASTEXITCODE -ne 0) { throw "git apply failed: $PatchName" }
+                    & git apply $patch.FullName 2>&1 | Out-Null
+                    if ($LASTEXITCODE -ne 0) {
+                        # 실제 apply 실패 로그 확인용 재실행 (에러 표시)
+                        & git apply $patch.FullName
+                        throw "git apply failed: $PatchName"
+                    }
                 } else {
-                    & git apply --check --reverse $patch.FullName 2>$null
+                    & git apply --check --reverse $patch.FullName 2>&1 | Out-Null
                     if ($LASTEXITCODE -eq 0) {
                         Write-Host "[Patch] Already applied: $PatchName"
                     } else {
                         Write-Host "[Patch] CONFLICT: $PatchName — manual resolution required" -ForegroundColor Red
+                        # 충돌 상세 출력
+                        & git apply --check $patch.FullName
                         throw "patch conflict"
                     }
                 }
