@@ -29,19 +29,28 @@ if (Test-Path $PatchDir) {
                     Write-Host "[Patch] Skip (macos-only): $PatchName"
                     continue
                 }
-                # git apply --check (오류 출력 억제, $ErrorActionPreference=Stop 영향 방지)
-                & git apply --check $patch.FullName 2>&1 | Out-Null
-                if ($LASTEXITCODE -eq 0) {
+                # git apply --check: NativeCommandError 방지 위해 ErrorActionPreference 일시 변경
+                $prevEAP = $ErrorActionPreference
+                $ErrorActionPreference = "Continue"
+                try {
+                    & git apply --check $patch.FullName 2>&1 | Out-Null
+                    $checkExit = $LASTEXITCODE
+                } finally { $ErrorActionPreference = $prevEAP }
+                if ($checkExit -eq 0) {
                     Write-Host "[Patch] Applying $PatchName"
-                    & git apply $patch.FullName 2>&1 | Out-Null
-                    if ($LASTEXITCODE -ne 0) {
+                    $prevEAP = $ErrorActionPreference
+                    $ErrorActionPreference = "Continue"
+                    try { & git apply $patch.FullName 2>&1 | Out-Null; $applyExit = $LASTEXITCODE } finally { $ErrorActionPreference = $prevEAP }
+                    if ($applyExit -ne 0) {
                         # 실제 apply 실패 로그 확인용 재실행 (에러 표시)
                         & git apply $patch.FullName
                         throw "git apply failed: $PatchName"
                     }
                 } else {
-                    & git apply --check --reverse $patch.FullName 2>&1 | Out-Null
-                    if ($LASTEXITCODE -eq 0) {
+                    $prevEAP = $ErrorActionPreference
+                    $ErrorActionPreference = "Continue"
+                    try { & git apply --check --reverse $patch.FullName 2>&1 | Out-Null; $revExit = $LASTEXITCODE } finally { $ErrorActionPreference = $prevEAP }
+                    if ($revExit -eq 0) {
                         Write-Host "[Patch] Already applied: $PatchName"
                     } else {
                         Write-Host "[Patch] CONFLICT: $PatchName — manual resolution required" -ForegroundColor Red
