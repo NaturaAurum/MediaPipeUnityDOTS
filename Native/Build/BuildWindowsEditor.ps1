@@ -118,7 +118,7 @@ Push-Location $UpstreamMp
 try {
     $ExpectedBazelVersion = (Get-Content ".bazelversion" -Raw).Trim()
     $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    try { $VersionOutput = & $BazelCmd @BazelStartupFlags version 2>&1 | Out-String } finally { $ErrorActionPreference = $prevEAP }
+    try { $VersionOutput = & $BazelCmd @BazelStartupFlags version 2>$null } finally { $ErrorActionPreference = $prevEAP }
     $ActualBazelVersion = ($VersionOutput | Select-String "Build label:").ToString().Split()[-1].Trim()
     if (-not $ActualBazelVersion -or $ActualBazelVersion -ne $ExpectedBazelVersion) {
         Write-Err "bazelisk resolved Bazel '$ActualBazelVersion' but expected '$ExpectedBazelVersion'."
