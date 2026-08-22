@@ -107,9 +107,7 @@ function Download-DistDirArchive($FileName, $Url, $ExpectedSha) {
     Move-Item $Tmp $Dest -Force
 }
 
-Download-DistDirArchive "rules_cc-0.1.4.tar.gz" "https://github.com/bazelbuild/rules_cc/releases/download/0.1.4/rules_cc-0.1.4.tar.gz" "0d3b4f984c4c2e1acfd1378e0148d35caf2ef1d9eb95b688f8e19ce0c41bdf5b"
 Download-DistDirArchive "rules_foreign_cc-0.12.0.tar.gz" "https://github.com/bazelbuild/rules_foreign_cc/releases/download/0.12.0/rules_foreign_cc-0.12.0.tar.gz" "a2e6fb56e649c1ee79703e99aa0c9d13c6cc53c8d7a0cbb8797ab2888bbc99a3"
-Download-DistDirArchive "rules_proto_grpc-4.2.0.tar.gz" "https://github.com/rules-proto-grpc/rules_proto_grpc/archive/4.2.0.tar.gz" "bbe4db93499f5c9414926e46f9e35016999a4e9f6e3522482d3760dc61011070"
 
 $BazelStartupFlags = @("--bazelrc=$ScriptDir\.bazelrc")
 $BazelFetchFlags = @("--distdir=$DistDir")

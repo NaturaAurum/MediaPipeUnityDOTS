@@ -1,3 +1,6 @@
+warning: in the working copy of 'mediapipe/framework/api3/calculator_context.h', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mediapipe/framework/api3/graph.h', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'mediapipe/framework/legacy_calculator_support.cc', LF will be replaced by CRLF the next time Git touches it
 diff --git a/mediapipe/framework/api3/calculator_context.h b/mediapipe/framework/api3/calculator_context.h
 index 2137be38f..05eb75c91 100644
 --- a/mediapipe/framework/api3/calculator_context.h
@@ -49,17 +52,16 @@ index 2137be38f..05eb75c91 100644
  }  // namespace internal
  
 diff --git a/mediapipe/framework/api3/graph.h b/mediapipe/framework/api3/graph.h
-index c6530df74..ce6ec5519 100644
+index c6530df74..870441e56 100644
 --- a/mediapipe/framework/api3/graph.h
 +++ b/mediapipe/framework/api3/graph.h
-@@ -38,6 +38,11 @@
+@@ -38,6 +38,10 @@
  
  namespace mediapipe::api3 {
  
 +// Forward declaration for friend declaration (MSVC requires it for C3857)
 +template <typename NodeT>
 +class SubgraphContext;
-+
 +
  // `Graph` must be used whenever you want to build a MediaPipe graph in C++.
  //
@@ -92,22 +94,5 @@ index 13fd714ac..bab2934b6 100644
  thread_local CalculatorContract*
      LegacyCalculatorSupport::Scoped<CalculatorContract>::current_ = nullptr;
 +#endif
- 
- }  // namespace mediapipe
-diff --git a/mediapipe/gpu/gpu_service.cc b/mediapipe/gpu/gpu_service.cc
-index 53a0e0f47..298bfa75c 100644
---- a/mediapipe/gpu/gpu_service.cc
-+++ b/mediapipe/gpu/gpu_service.cc
-@@ -13,10 +13,11 @@
- // limitations under the License.
- 
- #include "mediapipe/gpu/gpu_service.h"
-+#include "absl/base/attributes.h"
- 
- namespace mediapipe {
- 
--const GraphService<GpuResources> kGpuService(
-+ABSL_CONST_INIT const GraphService<GpuResources> kGpuService(
-     "kGpuService", GraphServiceBase::kAllowDefaultInitialization);
  
  }  // namespace mediapipe
