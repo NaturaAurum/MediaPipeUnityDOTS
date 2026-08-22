@@ -156,11 +156,16 @@ try {
     try { & $BazelCmd @BazelStartupFlags build @BazelFetchFlags @BazelBuildFlags -c opt "//mediapipe/mpud_bridge:mpud_bridge.dll" } finally { $ErrorActionPreference = $prevEAP }
     if ($LASTEXITCODE -ne 0) { throw "bazel build failed" }
 
-    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    try { $BazelBin = (& $BazelCmd @BazelStartupFlags info -c opt bazel-bin 2>&1 | Out-String).Trim() } finally { $ErrorActionPreference = $prevEAP }
-    if (-not $BazelBin) {
+    # bazel-bin symlink가 가장 정확 (Windows 빌드 후 x64_windows-opt를 가리킴)
+    $BazelBin = Join-Path $UpstreamMp "bazel-bin"
+    if (-not (Test-Path (Join-Path $BazelBin "mediapipe/mpud_bridge/mpud_bridge.dll"))) {
+        # Fallback: bazel info로 조회 (반드시 --config=windows)
         $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
         try { $BazelBin = (& $BazelCmd @BazelStartupFlags info --config=windows -c opt bazel-bin 2>&1 | Out-String).Trim() } finally { $ErrorActionPreference = $prevEAP }
+        if (-not $BazelBin -or -not (Test-Path (Join-Path $BazelBin "mediapipe/mpud_bridge/mpud_bridge.dll"))) {
+            $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+            try { $BazelBin = (& $BazelCmd @BazelStartupFlags info -c opt bazel-bin 2>&1 | Out-String).Trim() } finally { $ErrorActionPreference = $prevEAP }
+        }
     }
 
     $candidates = @(
