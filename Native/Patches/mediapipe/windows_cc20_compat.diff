@@ -1,0 +1,93 @@
+diff --git a/mediapipe/framework/api3/calculator_context.h b/mediapipe/framework/api3/calculator_context.h
+index 2137be38f..05eb75c91 100644
+--- a/mediapipe/framework/api3/calculator_context.h
++++ b/mediapipe/framework/api3/calculator_context.h
+@@ -426,6 +426,37 @@ struct First {
+   using type = T;
+ };
+ 
++#ifdef _MSC_VER
++template <typename T, typename F>
++auto VisitPacketOrDie(F&& visitor, const mediapipe::Packet& packet) {
++  return std::forward<F>(visitor)(packet.Get<T>());
++}
++
++template <typename T, typename U, typename... Rest, typename F>
++auto VisitPacketOrDie(F&& visitor, const mediapipe::Packet& packet) {
++  if (packet.ValidateAsType<T>().ok()) {
++    return std::forward<F>(visitor)(packet.Get<T>());
++  } else {
++    return VisitPacketOrDie<U, Rest...>(std::forward<F>(visitor), packet);
++  }
++}
++
++template <typename T, typename F>
++auto VisitPacketAsPacketOrDie(F&& visitor, const mediapipe::Packet& packet) {
++  ABSL_CHECK_OK(packet.ValidateAsType<T>());
++  return std::forward<F>(visitor)(WrapLegacyPacket<T>(packet).value());
++}
++
++template <typename T, typename U, typename... Rest, typename F>
++auto VisitPacketAsPacketOrDie(F&& visitor, const mediapipe::Packet& packet) {
++  if (packet.ValidateAsType<T>().ok()) {
++    return std::forward<F>(visitor)(WrapLegacyPacket<T>(packet).value());
++  } else {
++    return VisitPacketAsPacketOrDie<U, Rest...>(std::forward<F>(visitor),
++                                                packet);
++  }
++}
++#else
+ template <typename T, int&... DoNotSpecify, typename F>
+ auto VisitPacketOrDie(F&& visitor, const mediapipe::Packet& packet) {
+   return std::forward<F>(visitor)(packet.Get<T>());
+@@ -457,6 +488,7 @@ auto VisitPacketAsPacketOrDie(F&& visitor, const mediapipe::Packet& packet) {
+                                                 packet);
+   }
+ }
++#endif
+ 
+ }  // namespace internal
+ 
+diff --git a/mediapipe/framework/legacy_calculator_support.cc b/mediapipe/framework/legacy_calculator_support.cc
+index 13fd714ac..4b778a122 100644
+--- a/mediapipe/framework/legacy_calculator_support.cc
++++ b/mediapipe/framework/legacy_calculator_support.cc
+@@ -13,14 +13,19 @@
+ // limitations under the License.
+ 
+ #include "mediapipe/framework/legacy_calculator_support.h"
++#include "absl/base/attributes.h"
+ 
+ namespace mediapipe {
+ 
++#ifndef __APPLE__
++ABSL_CONST_INIT
++#endif
+ template <>
+ thread_local CalculatorContext*
+     LegacyCalculatorSupport::Scoped<CalculatorContext>::current_ = nullptr;
++#ifndef __APPLE__
++ABSL_CONST_INIT
++#endif
+ template <>
+ thread_local CalculatorContract*
+     LegacyCalculatorSupport::Scoped<CalculatorContract>::current_ = nullptr;
+-
+-}  // namespace mediapipe
+diff --git a/mediapipe/gpu/gpu_service.cc b/mediapipe/gpu/gpu_service.cc
+index 53a0e0f47..298bfa75c 100644
+--- a/mediapipe/gpu/gpu_service.cc
++++ b/mediapipe/gpu/gpu_service.cc
+@@ -13,10 +13,11 @@
+ // limitations under the License.
+ 
+ #include "mediapipe/gpu/gpu_service.h"
++#include "absl/base/attributes.h"
+ 
+ namespace mediapipe {
+ 
+-const GraphService<GpuResources> kGpuService(
++ABSL_CONST_INIT const GraphService<GpuResources> kGpuService(
+     "kGpuService", GraphServiceBase::kAllowDefaultInitialization);
+ 
+ }  // namespace mediapipe
