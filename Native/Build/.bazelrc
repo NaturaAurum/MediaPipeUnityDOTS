@@ -32,8 +32,11 @@ build:macos --define=MEDIAPIPE_DISABLE_GPU=1
 
 # --- Windows ---
 # MSVC용 C++20, 경고 억제. visibility는 MSVC에서 무시됨.
+# 중요: 기본 build가 darwin_arm64이므로 Windows에서는 cpu를 x64_windows로 덮어써야 함
 # Windows 패치(windows_opencv4_compat 등)와 external/ include 경로는 WORKSPACE 모드를 전제로 한다.
 common:windows --noenable_bzlmod
+build:windows --cpu=x64_windows
+build:windows --host_cpu=x64_windows
 build:windows --cxxopt=/std:c++20
 build:windows --host_cxxopt=/std:c++20
 build:windows --copt=/W0

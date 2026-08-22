@@ -1,5 +1,5 @@
 diff --git a/third_party/opencv_windows.BUILD b/third_party/opencv_windows.BUILD
-index ecf788ee0..512b94ba5 100644
+index ecf788ee0..acee478d9 100644
 --- a/third_party/opencv_windows.BUILD
 +++ b/third_party/opencv_windows.BUILD
 @@ -5,8 +5,6 @@ licenses(["notice"])  # BSD license
@@ -11,7 +11,7 @@ index ecf788ee0..512b94ba5 100644
  config_setting(
      name = "opt_build",
      values = {"compilation_mode": "opt"},
-@@ -17,20 +15,19 @@ config_setting(
+@@ -17,20 +15,23 @@ config_setting(
      values = {"compilation_mode": "dbg"},
  )
  
@@ -39,6 +39,10 @@ index ecf788ee0..512b94ba5 100644
 +            "x64/vc*/lib/opencv_world*d.lib",
 +            "x64/vc*/bin/opencv_world*d.dll",
 +        ]),
++        "//conditions:default": glob(
++            ["x64/vc*/lib/opencv_world*.lib", "x64/vc*/bin/opencv_world*.dll"],
++            exclude = ["x64/vc*/lib/opencv_world*d.lib", "x64/vc*/bin/opencv_world*d.dll"],
++        ),
      }),
      hdrs = glob(["include/opencv2/**/*.h*"]),
      includes = ["include/"],
