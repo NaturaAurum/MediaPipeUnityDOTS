@@ -13,6 +13,22 @@ function Write-Info($msg) { Write-Host "[Info] $msg" -ForegroundColor Cyan }
 function Write-Warn($msg) { Write-Host "[Warning] $msg" -ForegroundColor Yellow }
 function Write-Err($msg) { Write-Host "[Error] $msg" -ForegroundColor Red }
 
+function Invoke-Bazel {
+    param([string[]]$Args, [switch]$AllowFail, [switch]$NoOutput)
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        if ($NoOutput) {
+            & $BazelCmd @Args 2>&1 | Out-Null
+        } else {
+            & $BazelCmd @Args
+        }
+        $exit = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $prevEAP }
+    if (-not $AllowFail -and $exit -ne 0) { throw "bazel $Args failed with exit $exit" }
+    return $exit
+}
+
 # --- bazelisk 확인 ---
 $BazelCmd = $null
 foreach ($cand in @("bazelisk", "bazel")) {
@@ -69,7 +85,6 @@ function Download-DistDirArchive($FileName, $Url, $ExpectedSha) {
     Write-Host "[Fetch] Downloading $FileName into distdir"
     $Tmp = "$Dest.tmp"
     try {
-        # PowerShell 5.1 호환: WebClient 또는 Invoke-WebRequest
         $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest -Uri $Url -OutFile $Tmp -UseBasicParsing
     } catch {
@@ -102,7 +117,8 @@ Write-Host "[Sync] Bridge -> $UpstreamMp\mediapipe\mpud_bridge"
 Push-Location $UpstreamMp
 try {
     $ExpectedBazelVersion = (Get-Content ".bazelversion" -Raw).Trim()
-    $VersionOutput = & $BazelCmd @BazelStartupFlags version 2>$null
+    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { $VersionOutput = & $BazelCmd @BazelStartupFlags version 2>&1 | Out-String } finally { $ErrorActionPreference = $prevEAP }
     $ActualBazelVersion = ($VersionOutput | Select-String "Build label:").ToString().Split()[-1].Trim()
     if (-not $ActualBazelVersion -or $ActualBazelVersion -ne $ExpectedBazelVersion) {
         Write-Err "bazelisk resolved Bazel '$ActualBazelVersion' but expected '$ExpectedBazelVersion'."
@@ -114,7 +130,9 @@ try {
     # Visual Studio 감지
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     if (Test-Path $vswhere) {
-        $vsPath = & $vswhere -latest -property installationPath 2>$null
+        $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        try { $vsPath = & $vswhere -latest -property installationPath 2>&1 | Out-String } finally { $ErrorActionPreference = $prevEAP }
+        $vsPath = $vsPath.Trim()
         if ($vsPath) { Write-Info "Visual Studio: $vsPath" }
     } elseif ($env:VSINSTALLDIR) {
         Write-Info "Visual Studio env: $env:VSINSTALLDIR"
@@ -123,15 +141,21 @@ try {
     }
 
     Write-Host "[Build] Fetching dependencies..."
-    & $BazelCmd @BazelStartupFlags fetch @BazelFetchFlags @BazelBuildFlags "//mediapipe/mpud_bridge:mpud_bridge.dll" 2>$null
+    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { & $BazelCmd @BazelStartupFlags fetch @BazelFetchFlags @BazelBuildFlags "//mediapipe/mpud_bridge:mpud_bridge.dll" } finally { $ErrorActionPreference = $prevEAP }
     if ($LASTEXITCODE -ne 0) { Write-Warn "fetch returned non-zero, continuing to build..." }
 
     Write-Host "[Build] Building mpud_bridge.dll..."
-    & $BazelCmd @BazelStartupFlags build @BazelFetchFlags @BazelBuildFlags -c opt "//mediapipe/mpud_bridge:mpud_bridge.dll"
+    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { & $BazelCmd @BazelStartupFlags build @BazelFetchFlags @BazelBuildFlags -c opt "//mediapipe/mpud_bridge:mpud_bridge.dll" } finally { $ErrorActionPreference = $prevEAP }
     if ($LASTEXITCODE -ne 0) { throw "bazel build failed" }
 
-    $BazelBin = (& $BazelCmd @BazelStartupFlags info -c opt bazel-bin 2>$null).Trim()
-    if (-not $BazelBin) { $BazelBin = (& $BazelCmd @BazelStartupFlags info --config=windows -c opt bazel-bin 2>$null).Trim() }
+    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { $BazelBin = (& $BazelCmd @BazelStartupFlags info -c opt bazel-bin 2>&1 | Out-String).Trim() } finally { $ErrorActionPreference = $prevEAP }
+    if (-not $BazelBin) {
+        $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        try { $BazelBin = (& $BazelCmd @BazelStartupFlags info --config=windows -c opt bazel-bin 2>&1 | Out-String).Trim() } finally { $ErrorActionPreference = $prevEAP }
+    }
 
     $candidates = @(
         (Join-Path $BazelBin "mediapipe/mpud_bridge/mpud_bridge.dll"),
