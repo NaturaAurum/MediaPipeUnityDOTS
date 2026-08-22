@@ -46,5 +46,7 @@ build:windows --host_conlyopt=/std:c11
 build:windows --conlyopt=/experimental:c11atomics
 build:windows --host_conlyopt=/experimental:c11atomics
 build:windows --copt=/W0
+build:windows --copt=/Iexternal/com_google_protobuf/src
+build:windows --host_copt=/Iexternal/com_google_protobuf/src
 build:windows --define=MEDIAPIPE_DISABLE_GPU=1
 build:windows --features=-fully_static_link  # Windows 동적 링크 (DLL) 허용
