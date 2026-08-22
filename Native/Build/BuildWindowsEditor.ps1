@@ -145,6 +145,33 @@ try {
     try { & $BazelCmd @BazelStartupFlags fetch @BazelFetchFlags @BazelBuildFlags "//mediapipe/mpud_bridge:mpud_bridge.dll" } finally { $ErrorActionPreference = $prevEAP }
     if ($LASTEXITCODE -ne 0) { Write-Warn "fetch returned non-zero, continuing to build..." }
 
+    # --- Windows protobuf json 헤더 워크어라운드 ---
+    # com_google_protobuf v5.28.3의 internal/zero_copy_buffered_stream.cc가
+    # host tool 빌드에서 strip_include_prefix="/src" 를 못 찾아 C1083 발생.
+    # fetch 후 external 캐시의 해당 파일을 상대 경로로 패치한다.
+    Write-Host "[Fix] Checking protobuf header workaround..."
+    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try {
+        $outBase = & $BazelCmd @BazelStartupFlags info output_base 2>$null
+        $outBase = $outBase.Trim()
+        if ($outBase -and (Test-Path $outBase)) {
+            $protoCC = Get-ChildItem -Path "$outBase\external\com_google_protobuf" -Recurse -Filter "zero_copy_buffered_stream.cc" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($protoCC -and (Test-Path $protoCC.FullName)) {
+                $content = Get-Content $protoCC.FullName -Raw -ErrorAction SilentlyContinue
+                if ($content -and $content.Contains("google/protobuf/json/internal/zero_copy_buffered_stream.h")) {
+                    # 읽기 전용 해제
+                    (Get-Item $protoCC.FullName).IsReadOnly = $false
+                    $content = $content.Replace("google/protobuf/json/internal/zero_copy_buffered_stream.h", "internal/zero_copy_buffered_stream.h")
+                    Set-Content -Path $protoCC.FullName -Value $content -NoNewline
+                    Write-Host "[Fix] Patched $($protoCC.FullName)"
+                } else {
+                    Write-Host "[Fix] protobuf already patched or not found"
+                }
+            }
+        }
+    } catch { Write-Warn "protobuf workaround skipped: $_" }
+    finally { $ErrorActionPreference = $prevEAP }
+
     Write-Host "[Build] Building mpud_bridge.dll..."
     $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     try { & $BazelCmd @BazelStartupFlags build @BazelFetchFlags @BazelBuildFlags -c opt "//mediapipe/mpud_bridge:mpud_bridge.dll" } finally { $ErrorActionPreference = $prevEAP }
