@@ -11,6 +11,41 @@ namespace MediaPipeUnityDots.Tests.EditMode
     public sealed class LandmarkFilterPipelineTests
     {
         [Test]
+        public void EcsFilter_MissingSources_KeepOutputsEmptyWithoutRepeatedResets()
+        {
+            using var world = new World("Missing landmark sources");
+            var system = world.GetOrCreateSystem<LandmarkFilterSystem>();
+            var manager = world.EntityManager;
+            using var query = manager.CreateEntityQuery(typeof(FilteredLandmarkStatus));
+            using var outputs = query.ToEntityArray(Allocator.Temp);
+            Assert.AreEqual(3, outputs.Length);
+            system.Update(world.Unmanaged);
+            foreach (var entity in outputs)
+            {
+                AssertEmpty(manager, entity);
+                // 상태 버퍼를 다시 지우면 이 표식도 사라진다.
+                var states = manager.GetBuffer<FilteredLandmarkStateElement>(entity);
+                states[0] = new FilteredLandmarkStateElement { ContinuityToken = 42 };
+            }
+
+            system.Update(world.Unmanaged);
+            foreach (var entity in outputs)
+            {
+                AssertEmpty(manager, entity);
+                Assert.AreEqual(42UL, manager.GetBuffer<FilteredLandmarkStateElement>(entity)[0].ContinuityToken);
+            }
+        }
+
+        private static void AssertEmpty(EntityManager manager, Entity entity)
+        {
+            var status = manager.GetComponentData<FilteredLandmarkStatus>(entity);
+            Assert.Zero(status.IsValid);
+            Assert.Zero(status.Count);
+            Assert.Zero(manager.GetBuffer<FilteredLandmarkElement>(entity).Length);
+            Assert.Zero(manager.GetBuffer<FilteredWorldLandmarkElement>(entity).Length);
+        }
+
+        [Test]
         public void CustomFilter_WritesCallerOutput_AndLeavesRawUntouched()
         {
             var filter = new OffsetFilter(1f);
@@ -282,10 +317,33 @@ namespace MediaPipeUnityDots.Tests.EditMode
             continuity[0] = new LandmarkContinuityElement { Token = 2 };
             system.Update(world.Unmanaged);
             Assert.AreEqual(1f, manager.GetBuffer<FilteredLandmarkElement>(handOutput)[0].X);
+            WriteHandFrame(manager, source, 0.25f, 1_044_444);
             var status = manager.GetComponentData<HandTrackingStatus>(source);
+            status.CaptureEpoch = 2;
+            manager.SetComponentData(source, status);
+            system.Update(world.Unmanaged);
+            Assert.AreEqual(0.25f, manager.GetBuffer<FilteredLandmarkElement>(handOutput)[0].X);
+
+            WriteHandFrame(manager, source, 0.5f, 1_055_555);
+            var rawWorld = manager.GetBuffer<HandWorldLandmarkElement>(source);
+            rawWorld[1] = new HandWorldLandmarkElement { X = float.NaN };
+            system.Update(world.Unmanaged);
+            AssertEmpty(manager, handOutput);
+            foreach (var state in manager.GetBuffer<FilteredLandmarkStateElement>(handOutput))
+                Assert.Zero(state.ContinuityToken);
+
+            WriteHandFrame(manager, source, 1f, 1_060_000);
+            system.Update(world.Unmanaged);
+            Assert.AreEqual(1f, manager.GetBuffer<FilteredLandmarkElement>(handOutput)[0].X);
+            Assert.AreEqual(2f, manager.GetBuffer<FilteredWorldLandmarkElement>(handOutput)[0].X);
+
+            status = manager.GetComponentData<HandTrackingStatus>(source);
             status.IsValid = false;
             manager.SetComponentData(source, status);
             system.Update(world.Unmanaged);
+            AssertEmpty(manager, handOutput);
+            system.Update(world.Unmanaged);
+            AssertEmpty(manager, handOutput);
             var destination = new[] { Landmark(42f) };
             Assert.IsFalse(FilteredLandmarkReader.TryCopy(
                 manager.GetComponentData<FilteredLandmarkStatus>(handOutput),
@@ -308,7 +366,10 @@ namespace MediaPipeUnityDots.Tests.EditMode
         {
             manager.SetComponentData(entity, new HandTrackingStatus
             {
-                IsValid = true, HandCount = 1, TimestampUs = timestampUs, CaptureEpoch = 1,
+                IsValid = true,
+                HandCount = 1,
+                TimestampUs = timestampUs,
+                CaptureEpoch = 1,
             });
             var image = manager.GetBuffer<LandmarkElement>(entity);
             var modelWorld = manager.GetBuffer<HandWorldLandmarkElement>(entity);
