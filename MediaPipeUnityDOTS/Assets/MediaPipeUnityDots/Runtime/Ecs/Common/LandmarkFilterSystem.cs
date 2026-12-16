@@ -159,9 +159,9 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                 Count = 0,
             });
             var landmarks = entityManager.AddBuffer<FilteredLandmarkElement>(entity);
-            landmarks.ResizeUninitialized(stateCapacity);
+            landmarks.EnsureCapacity(stateCapacity);
             var world = entityManager.AddBuffer<FilteredWorldLandmarkElement>(entity);
-            world.ResizeUninitialized(stateCapacity);
+            world.EnsureCapacity(stateCapacity);
             var states = entityManager.AddBuffer<FilteredLandmarkStateElement>(entity);
             states.ResizeUninitialized(stateCapacity * 2);
             ResetStates(states);
@@ -596,6 +596,12 @@ namespace MediaPipeUnityDots.Runtime.Ecs
             DynamicBuffer<FilteredWorldLandmarkElement> outputWorld,
             DynamicBuffer<FilteredLandmarkStateElement> states)
         {
+            // PrepareFrame은 좌표 검사 전에 상태를 무효화하지만, 처리 중에는 출력 길이가 0보다 크다.
+            if (status.IsValid == 0 && status.Count == 0 && output.Length == 0 && outputWorld.Length == 0)
+            {
+                return;
+            }
+
             status.IsValid = 0;
             status.Count = 0;
             output.ResizeUninitialized(0);
