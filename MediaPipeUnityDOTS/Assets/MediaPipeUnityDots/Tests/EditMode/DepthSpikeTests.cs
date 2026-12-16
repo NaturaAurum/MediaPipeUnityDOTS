@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Reflection;
 using System.Threading;
 using MediaPipeUnityDots.Runtime.Models;
 using MediaPipeUnityDots.Runtime.Tracking;
@@ -5,6 +7,7 @@ using NUnit.Framework;
 using Unity.InferenceEngine;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace MediaPipeUnityDots.Tests.EditMode
 {
@@ -15,6 +18,125 @@ namespace MediaPipeUnityDots.Tests.EditMode
     public sealed class DepthSpikeTests
     {
         private const int SpikeSize = 140;
+
+        [UnityTest]
+        public IEnumerator Reuse_PreservesCaptureAndMapUntilNextResult(
+            [Values(BackendType.CPU, BackendType.GPUCompute)] BackendType backend)
+        {
+            if (backend == BackendType.GPUCompute &&
+                (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback))
+            {
+                Assert.Ignore("GPUCompute 비동기 리드백을 지원하지 않습니다.");
+            }
+
+            var asset = AssetDatabase.LoadAssetAtPath<ModelAsset>(ModelPaths.DepthAssetPath);
+            if (asset == null)
+            {
+                Assert.Ignore("Depth 모델을 먼저 받으세요.");
+            }
+
+            using var service = new DepthInferenceService(asset, backend);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(DepthInferenceService);
+            var inputField = type.GetField("_inputTensor", flags);
+            var input = new float[3 * SpikeSize * SpikeSize];
+            DepthInferenceService.CompletedMap map = default;
+
+            IEnumerator Drain(bool publish)
+            {
+                var deadline = System.DateTime.UtcNow.AddSeconds(90);
+                while (service.IsBusy)
+                {
+                    Assert.Less(System.DateTime.UtcNow, deadline);
+                    if (service.TryTakeCompleted(out map))
+                    {
+                        Assert.IsTrue(publish);
+                        yield break;
+                    }
+
+                    yield return null;
+                }
+
+                Assert.IsFalse(publish);
+            }
+
+            Assert.IsTrue(service.TrySubmit(input, SpikeSize, SpikeSize, 1, 1000, 1));
+            var tensor = (Tensor<float>)inputField.GetValue(service);
+            yield return Drain(true);
+            var first = map.Values;
+            var sample = first[0];
+
+            System.Array.Fill(input, 1f);
+            Assert.IsTrue(service.TrySubmit(input, SpikeSize, SpikeSize, 2, 2000, 1));
+            service.Invalidate();
+            Assert.IsFalse(service.TrySubmit(input, SpikeSize, SpikeSize, 3, 3000, 2));
+            yield return Drain(false);
+            Assert.AreEqual(sample, first[0]);
+            Assert.AreEqual(1, service.CompletedCount);
+
+            System.Array.Clear(input, 0, input.Length);
+            Assert.IsTrue(service.TrySubmit(input, SpikeSize, SpikeSize, 3, 3000, 2));
+            System.Array.Fill(input, 1f);
+            Assert.AreSame(tensor, inputField.GetValue(service));
+            Assert.AreEqual(sample, first[0]);
+            yield return Drain(true);
+            Assert.AreSame(first, map.Values);
+            Assert.AreEqual(sample, map.Values[0], 0.0001f);
+            Assert.AreEqual(3, map.CaptureId);
+            Assert.AreEqual(3000, map.CaptureTimestampUs);
+            Assert.AreEqual(2, map.CaptureEpoch);
+
+            Assert.IsTrue(service.TrySubmit(input, SpikeSize, SpikeSize, 4, 4000, 2));
+            yield return Drain(true);
+            Assert.AreNotEqual(sample, map.Values[0]);
+            var latest = map.Values[0];
+
+            System.Array.Clear(input, 0, input.Length);
+            Assert.IsTrue(service.TrySubmit(input, SpikeSize, SpikeSize, 5, 5000, 2));
+            var worker = (Worker)type.GetField("_worker", flags).GetValue(service);
+            var output = worker.PeekOutput();
+            var timeout = System.DateTime.UtcNow.AddSeconds(90);
+            while (!output.IsReadbackRequestDone())
+            {
+                Assert.Less(System.DateTime.UtcNow, timeout);
+                yield return null;
+            }
+
+            // CPU에는 만료되는 GPU 요청이 없으므로 완료 후 실패 처리 경로를 직접 실행한다.
+            if (backend == BackendType.CPU)
+            {
+                type.GetMethod("FailReadback", flags).Invoke(service, new object[] { "테스트" });
+            }
+            else
+            {
+                var expiry = System.DateTime.UtcNow.AddMilliseconds(600);
+                do
+                {
+                    yield return null;
+                } while (System.DateTime.UtcNow < expiry);
+                Assert.IsFalse(service.TryTakeCompleted(out _));
+            }
+
+            Assert.AreEqual(1, service.ReadbackFailures);
+            Assert.IsFalse(service.IsBusy);
+            Assert.IsNull(tensor.dataOnBackend);
+            Assert.AreEqual(latest, map.Values[0]);
+
+            const int size = 112;
+            Assert.IsTrue(service.TrySubmit(new float[3 * size * size], size, size, 6, 6000, 3));
+            yield return Drain(true);
+            Assert.AreEqual(size, map.Width);
+            Assert.AreEqual(size, map.Height);
+            Assert.AreEqual(size * size, map.Values.Length);
+            Assert.AreEqual(0, service.ReadbackFailures);
+            var resized = (Tensor<float>)inputField.GetValue(service);
+            Assert.IsTrue(service.TrySubmit(input, SpikeSize, SpikeSize, 7, 7000, 3));
+            Assert.IsNull(resized.dataOnBackend);
+            var pending = (Tensor<float>)inputField.GetValue(service);
+            service.Dispose();
+            Assert.IsNull(pending.dataOnBackend);
+            Assert.IsFalse(service.IsBusy);
+        }
 
         [Test]
         public void ImportScheduleReadback_ProducesFiniteVaryingMap()

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using Unity.Collections;
 using Unity.InferenceEngine;
 
 namespace MediaPipeUnityDots.Runtime.Tracking
@@ -25,6 +26,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private readonly Stopwatch _stopwatch = new();
 
         private Tensor<float> _inputTensor;
+        private float[] _values;
         private bool _busy;
         private bool _stale;
         private bool _disposed;
@@ -66,6 +68,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         public bool IsBusy => _busy;
 
+        internal bool IsDiscardPending => _busy && _stale;
+
         public string LastError { get; private set; }
 
         public float LastLatencyMs { get; private set; }
@@ -86,7 +90,26 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 return false;
             }
 
-            _inputTensor = new Tensor<float>(new TensorShape(1, 3, height, width), nchw);
+            var shape = new TensorShape(1, 3, height, width);
+            if (_inputTensor == null || _inputTensor.shape != shape)
+            {
+                ReleaseInput();
+                _inputTensor = new Tensor<float>(shape, nchw);
+            }
+            else if (_inputTensor.dataOnBackend is CPUTensorData cpu)
+            {
+                // CPU Upload는 복사 Job을 예약하므로 호출자 배열을 반환 전에 직접 복사한다.
+                NativeTensorArray.Copy(nchw, 0, cpu.array, 0, nchw.Length);
+            }
+            else if (_inputTensor.dataOnBackend is ComputeTensorData gpu)
+            {
+                gpu.buffer.SetData(nchw);
+            }
+            else
+            {
+                _inputTensor.Upload(nchw);
+            }
+
             _worker.Schedule(_inputTensor);
             (_worker.PeekOutput() as Tensor<float>)?.ReadbackRequest();
             _pendingCaptureId = captureId;
@@ -110,16 +133,42 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 return false;
             }
 
+            // 첫 출력과 입력을 읽는 마지막 Job의 완료 시점은 다를 수 있다.
+            if (_inputTensor.dataOnBackend is CPUTensorData cpu && !cpu.reuse.IsCompleted)
+            {
+                return false;
+            }
+
             var output = _worker.PeekOutput() as Tensor<float>;
             if (output == null || !output.IsReadbackRequestDone())
             {
                 return false;
             }
 
-            float[] values;
+            if (_stale)
+            {
+                _busy = false;
+                LastLatencyMs = (float)_stopwatch.Elapsed.TotalMilliseconds;
+                return false;
+            }
+
+            var shape = output.shape;
+            if (_values == null || _values.Length != shape.length)
+            {
+                _values = new float[shape.length];
+            }
+
             try
             {
-                values = output.DownloadToArray();
+                if (output.dataOnBackend is CPUTensorData)
+                {
+                    output.AsReadOnlySpan().CopyTo(_values);
+                }
+                else
+                {
+                    // 2.6.1의 완료된 GPU 요청은 요청 소유 뷰를 반환한다. 풀 용량 대신 실제 원소만 복사한다.
+                    NativeArray<float>.Copy(output.DownloadToNativeArray(), _values, shape.length);
+                }
             }
             catch (Exception exception)
             {
@@ -133,17 +182,11 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 return false;
             }
 
-            var shape = output.shape;
             var (mapWidth, mapHeight) = shape.rank == 4
                 ? (shape[3], shape[2])
                 : (shape[shape.rank - 1], shape[shape.rank - 2]);
-            ReleaseInput();
             _busy = false;
             LastLatencyMs = (float)_stopwatch.Elapsed.TotalMilliseconds;
-            if (_stale)
-            {
-                return false;
-            }
 
             _completedCount++;
             _readbackFailures = 0;
@@ -154,7 +197,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 CaptureEpoch = _pendingCaptureEpoch,
                 Width = mapWidth,
                 Height = mapHeight,
-                Values = values,
+                Values = _values,
                 LatencyMs = LastLatencyMs,
             };
             return true;
@@ -198,6 +241,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
             finally
             {
+                _values = null;
                 ReleaseInput();
             }
         }
