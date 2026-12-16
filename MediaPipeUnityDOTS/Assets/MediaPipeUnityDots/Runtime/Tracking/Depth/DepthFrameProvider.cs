@@ -48,7 +48,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private long _completedCount;
         private long _droppedCount;
         private long _expiredCount;
-        private long _publishedCaptureTimestampUs;
+        private long _publishedCaptureTimestampUs = -1;
         private bool _hasLoggedOwnershipConflict;
 
         private void OnEnable()
@@ -122,7 +122,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             else if (_service.TryTakeCompleted(out var completed))
             {
                 _completedCount++;
-                PublishSample(entityManager, completed);
+                PublishSample(entityManager, completed, settings);
                 if (MpudLog.Enabled && _logIntervalFrames > 0 && _completedCount % _logIntervalFrames == 0)
                 {
                     MpudLog.Log($"[MPUD] Depth #{_completedCount} | latency={completed.LatencyMs:F1}ms dropped={_droppedCount} expired={_expiredCount} rbFails={_service.ReadbackFailures}");
@@ -188,7 +188,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             _completedCount = 0;
             _droppedCount = 0;
             _expiredCount = 0;
-            _publishedCaptureTimestampUs = 0;
+            _publishedCaptureTimestampUs = -1;
             _hasLoggedOwnershipConflict = false;
 
             TryGetEntityManager(out _);
@@ -297,8 +297,20 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        private void PublishSample(EntityManager entityManager, DepthInferenceService.CompletedMap completed)
+        private void PublishSample(EntityManager entityManager, DepthInferenceService.CompletedMap completed, DepthSettings settings)
         {
+            if (completed.CaptureEpoch != _webcamSource.CaptureEpoch)
+            {
+                _droppedCount++;
+                return;
+            }
+
+            if (!DepthSampleGate.IsFresh(_webcamSource.CaptureClockUs, completed.CaptureTimestampUs, settings.MaxSampleAgeUs))
+            {
+                _expiredCount++;
+                return;
+            }
+
             if (!_ring.TryGet(completed.CaptureId, completed.CaptureEpoch, out var snapshot))
             {
                 _droppedCount++;
@@ -349,6 +361,14 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 }
             }
 
+            // 버퍼를 채우는 동안 경계를 넘으면 이전 상태로 새 버퍼를 읽지 못하게 한다.
+            if (!DepthSampleGate.IsFresh(_webcamSource.CaptureClockUs, completed.CaptureTimestampUs, settings.MaxSampleAgeUs))
+            {
+                ClearPublishedSampleIfOwned(entityManager);
+                _expiredCount++;
+                return;
+            }
+
             entityManager.SetComponentData(_singletonEntity, new DepthSampleStatus
             {
                 IsValid = handMask != 0 || poseValid != 0,
@@ -381,10 +401,10 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         private void ClearPublishedSampleIfOwned(EntityManager entityManager)
         {
-            if (_publishedCaptureTimestampUs == 0 || _singletonEntity == Entity.Null
+            if (_publishedCaptureTimestampUs < 0 || _singletonEntity == Entity.Null
                 || !entityManager.Exists(_singletonEntity))
             {
-                _publishedCaptureTimestampUs = 0;
+                _publishedCaptureTimestampUs = -1;
                 return;
             }
 
@@ -393,12 +413,29 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 DepthSamplingSingletonUtil.WriteResetEmptyState(entityManager, _singletonEntity);
             }
 
-            _publishedCaptureTimestampUs = 0;
+            _publishedCaptureTimestampUs = -1;
+        }
+
+        internal void ValidateBeforeRender(EntityManager entityManager)
+        {
+            if (_ecsWorld is not { IsCreated: true } || _ecsWorld.EntityManager != entityManager)
+            {
+                return;
+            }
+
+            if (_ecsWorld != World.DefaultGameObjectInjectionWorld
+                || _webcamSource == null || _lastWebcamEpoch != _webcamSource.CaptureEpoch)
+            {
+                ClearPublishedSampleIfOwned(entityManager);
+                return;
+            }
+
+            ExpirePublishedSample(entityManager, ReadSettings(entityManager));
         }
 
         private void ExpirePublishedSample(EntityManager entityManager, DepthSettings settings)
         {
-            if (_publishedCaptureTimestampUs == 0 || _singletonEntity == Entity.Null
+            if (_publishedCaptureTimestampUs < 0 || _singletonEntity == Entity.Null
                 || !entityManager.Exists(_singletonEntity))
             {
                 return;
@@ -409,7 +446,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 && TrackingWriterOwnershipUtil.IsOwner(entityManager, _singletonEntity, OwnerRaw()))
             {
                 DepthSamplingSingletonUtil.WriteResetEmptyState(entityManager, _singletonEntity);
-                _publishedCaptureTimestampUs = 0;
+                _publishedCaptureTimestampUs = -1;
                 _expiredCount++;
             }
         }
@@ -461,7 +498,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 _singletonEntity = Entity.Null;
                 DisposeQueries();
                 DiscardPendingCapture();
-                _publishedCaptureTimestampUs = 0;
+                _publishedCaptureTimestampUs = -1;
                 return false;
             }
 
@@ -473,7 +510,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 _singletonEntity = Entity.Null;
                 DisposeQueries();
                 _service?.Invalidate();
-                _publishedCaptureTimestampUs = 0;
+                _publishedCaptureTimestampUs = -1;
                 _lastSubmittedCaptureId = 0;
             }
 
@@ -537,6 +574,30 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
                 DepthSamplingSingletonUtil.WriteResetEmptyState(_ecsWorld.EntityManager, _singletonEntity);
                 TrackingWriterOwnershipUtil.Release(_ecsWorld.EntityManager, _singletonEntity, owner);
+            }
+        }
+    }
+
+    // LateUpdate 이후 만료된 샘플은 렌더의 동일 입력 생략 판정 전에 작성자의 시계로 무효화한다.
+    [UpdateInGroup(typeof(SimulationSystemGroup))]
+    [UpdateAfter(typeof(LandmarkFilterSystem))]
+    [UpdateBefore(typeof(LandmarkRenderSystem))]
+    internal partial struct DepthSampleExpirySystem : ISystem
+    {
+        public void OnUpdate(ref SystemState state)
+        {
+            if (!SystemAPI.TryGetSingletonEntity<DepthSampleStatus>(out var entity)
+                || !SystemAPI.GetComponent<DepthSampleStatus>(entity).IsValid
+                || !SystemAPI.HasComponent<TrackingWriterOwnership>(entity))
+            {
+                return;
+            }
+
+            var owner = SystemAPI.GetComponent<TrackingWriterOwnership>(entity).Owner;
+            if (owner != TrackingWriterOwnershipUtil.Unowned
+                && Resources.EntityIdToObject(EntityId.FromULong(owner)) is DepthFrameProvider provider)
+            {
+                provider.ValidateBeforeRender(state.EntityManager);
             }
         }
     }

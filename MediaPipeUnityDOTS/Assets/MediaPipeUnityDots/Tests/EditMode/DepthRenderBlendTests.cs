@@ -92,17 +92,11 @@ namespace MediaPipeUnityDots.Tests.EditMode
             Assert.AreEqual(3f, manager.GetComponentData<LocalTransform>(point).Position.x);
         }
 
-        [Test]
-        public void SameTimestamp_ModeSampleWeightExpiryResetAndEpochUpdateDepth()
+        internal static Entity CreateHandSource(EntityManager manager)
         {
-            using var world = new World("Landmark depth");
-            var system = world.GetOrCreateSystem<LandmarkRenderSystem>();
-            var manager = world.EntityManager;
-            var point = CreatePoint(manager);
             var source = manager.CreateEntity(typeof(LandmarkOverlayMapping), typeof(FilteredLandmarkStatus),
                 typeof(FilteredLandmarkElement), typeof(FilteredWorldLandmarkElement), typeof(HandTrackingStatus),
-                typeof(OneEuroFilterSettings), typeof(DepthSettings), typeof(DepthSampleStatus),
-                typeof(HandDepthSampleElement), typeof(PoseDepthSampleElement));
+                typeof(OneEuroFilterSettings), typeof(DepthSettings));
             manager.SetComponentData(source, Mapping());
             manager.SetComponentData(source, new FilteredLandmarkStatus
             {
@@ -116,6 +110,20 @@ namespace MediaPipeUnityDots.Tests.EditMode
             var positions = manager.GetBuffer<FilteredWorldLandmarkElement>(source);
             positions.Add(new FilteredWorldLandmarkElement { Z = -0.25f });
             positions.Add(new FilteredWorldLandmarkElement { X = 1f, Index = 1 });
+            return source;
+        }
+
+        [Test]
+        public void SameTimestamp_ModeSampleWeightExpiryResetAndEpochUpdateDepth()
+        {
+            using var world = new World("Landmark depth");
+            var system = world.GetOrCreateSystem<LandmarkRenderSystem>();
+            var manager = world.EntityManager;
+            var point = CreatePoint(manager);
+            var source = CreateHandSource(manager);
+            manager.AddComponent<DepthSampleStatus>(source);
+            manager.AddBuffer<HandDepthSampleElement>(source);
+            manager.AddBuffer<PoseDepthSampleElement>(source);
             var raw = new HandTrackingStatus { IsValid = true, CaptureTimestampUs = 10 };
             var settings = DepthSettings.Default;
             settings.Enabled = 1;

@@ -8,6 +8,7 @@ using NUnit.Framework;
 using Unity.Entities;
 using Unity.InferenceEngine;
 using Unity.Jobs;
+using Unity.Transforms;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -73,6 +74,28 @@ namespace MediaPipeUnityDots.Tests.EditMode
 
         [TestCase(false)]
         [TestCase(true)]
+        public void LeavingLiveWorld_InvalidatesBeforeFirstRenderWithoutLateUpdate(bool replaceWorld)
+        {
+            using var replacement = replaceWorld ? new World("Replacement") : null;
+            WithProvider((provider, camera, em, _) =>
+            {
+                var world = World.DefaultGameObjectInjectionWorld;
+                var expiry = world.GetOrCreateSystem<DepthSampleExpirySystem>();
+                const long stamp = 1000000000000L;
+                SetCaptureClock(camera, stamp);
+                var sample = SetOwnedSample(provider, em, camera.CaptureEpoch, stamp);
+                typeof(DepthFrameProvider).GetField("_lastWebcamEpoch", Private).SetValue(provider, camera.CaptureEpoch);
+                expiry.Update(world.Unmanaged);
+                Assert.IsTrue(em.GetComponentData<DepthSampleStatus>(sample).IsValid);
+
+                World.DefaultGameObjectInjectionWorld = replacement;
+                expiry.Update(world.Unmanaged);
+                Assert.IsFalse(em.GetComponentData<DepthSampleStatus>(sample).IsValid);
+            });
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void LeavingLiveWorld_ClearsSampleAndReleasesOwnership(bool replaceWorld)
         {
             using var replacement = replaceWorld ? new World("Replacement") : null;
@@ -114,7 +137,14 @@ namespace MediaPipeUnityDots.Tests.EditMode
             });
         }
 
-        private static Entity SetOwnedSample(DepthFrameProvider provider, EntityManager em, long epoch)
+        private static void SetCaptureClock(WebcamFrameProvider camera, long timestampUs)
+        {
+            // 실제 경과 시간보다 큰 단조 시각을 지정해 경계에서 1μs도 흐르지 않게 한다.
+            var clock = typeof(WebcamFrameProvider).GetField("_captureClock", Private).GetValue(camera);
+            clock.GetType().GetField("_lastTimestampUs", Private).SetValue(clock, timestampUs);
+        }
+
+        private static Entity SetOwnedSample(DepthFrameProvider provider, EntityManager em, long epoch, long timestampUs = 1)
         {
             var sample = DepthSamplingSingletonUtil.GetOrCreateSingleton(em);
             Assert.IsTrue(TrackingWriterOwnershipUtil.TryAcquire(em, sample, EntityId.ToULong(provider.GetEntityId())));
@@ -123,9 +153,9 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 IsValid = true,
                 CaptureId = 1,
                 CaptureEpoch = epoch,
-                CaptureTimestampUs = 1
+                CaptureTimestampUs = timestampUs
             });
-            typeof(DepthFrameProvider).GetField("_publishedCaptureTimestampUs", Private).SetValue(provider, 1L);
+            typeof(DepthFrameProvider).GetField("_publishedCaptureTimestampUs", Private).SetValue(provider, timestampUs);
             return sample;
         }
 
@@ -151,6 +181,101 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 World.DefaultGameObjectInjectionWorld = previous;
                 Object.DestroyImmediate(go);
             }
+        }
+
+        [TestCase(199999, 0, false, 200001)]
+        [TestCase(199999, 0, true)]
+        [TestCase(200000, 0, true)]
+        [TestCase(200001, 0, false)]
+        [TestCase(150000, -99999, true)]
+        [TestCase(150000, -100000, true)]
+        [TestCase(150000, -100001, false)]
+        [TestCase(150000, 99999, true)]
+        [TestCase(150000, 100000, true)]
+        [TestCase(150000, 100001, false)]
+        public void CompletedDepth_UsesCaptureAgeAndLandmarkAlignment(int age, int delta, bool applies, int renderAge = 0)
+        {
+            WithProvider((provider, camera, em, _) =>
+            {
+                var world = World.DefaultGameObjectInjectionWorld;
+                var expiry = world.GetOrCreateSystem<DepthSampleExpirySystem>();
+                var render = world.GetOrCreateSystem<LandmarkRenderSystem>();
+                var point = em.CreateEntity(typeof(LandmarkPoint), typeof(LocalTransform), typeof(LandmarkDepthCorrection));
+                var source = DepthRenderBlendTests.CreateHandSource(em);
+                var settings = DepthSettings.Default;
+                settings.Enabled = 1;
+                settings.Weight = 1f;
+                em.SetComponentData(source, settings);
+                em.SetComponentData(source, new OneEuroFilterSettings { RenderMode = 1 });
+                const long stamp = 1000000000000L;
+                var raw = new HandTrackingStatus { IsValid = true, CaptureTimestampUs = stamp + delta };
+                em.SetComponentData(source, raw);
+                var sample = DepthSamplingSingletonUtil.GetOrCreateSingleton(em);
+                var ring = new CaptureSnapshotRing();
+                var xy = new float[CaptureSnapshotRing.HandLandmarks * 2];
+                System.Array.Fill(xy, 0.5f);
+                ring.UpsertHand(1, 0, 640, 480, 1, new[] { 0 }, xy);
+                var type = typeof(DepthFrameProvider);
+                type.GetField("_ring", Private).SetValue(provider, ring);
+                type.GetField("_lastWebcamEpoch", Private).SetValue(provider, 0L);
+                void SetAge(long us) => SetCaptureClock(camera, stamp + us);
+                var completed = new DepthInferenceService.CompletedMap
+                {
+                    CaptureId = 1,
+                    CaptureTimestampUs = stamp,
+                    Width = 2,
+                    Height = 2,
+                    Values = new[] { 1f, 1f, 1f, 1f }
+                };
+                void Publish() => type.GetMethod("PublishSample", Private).Invoke(provider, new object[] { em, completed, settings });
+                void Render(bool corrected)
+                {
+                    expiry.Update(world.Unmanaged);
+                    render.Update(world.Unmanaged);
+                    var state = em.GetComponentData<LandmarkDepthCorrection>(point);
+                    Assert.AreEqual(corrected ? 1 : 0, state.Initialized);
+                    Assert.AreEqual(corrected ? 5.35f : 5.3f, em.GetComponentData<LocalTransform>(point).Position.z, 1e-5f);
+                }
+
+                em.SetComponentData(point, new LandmarkDepthCorrection
+                {
+                    Initialized = 1,
+                    Identity = -1,
+                    LastDepthTimestampUs = stamp - 1
+                });
+                SetAge(age);
+                Publish();
+                Assert.AreEqual(age <= 200000, em.GetComponentData<DepthSampleStatus>(sample).IsValid);
+                if (renderAge != 0)
+                {
+                    SetAge(renderAge);
+                }
+                Render(applies);
+                if (!applies)
+                {
+                    return;
+                }
+
+                SetAge(200000);
+                Render(true);
+                SetAge(200001);
+                Render(false);
+                Assert.IsFalse(em.GetComponentData<DepthSampleStatus>(sample).IsValid);
+
+                completed.CaptureTimestampUs += 200001;
+                raw.CaptureTimestampUs = completed.CaptureTimestampUs;
+                raw.CaptureEpoch = 1;
+                em.SetComponentData(source, raw);
+                Publish();
+                Assert.IsTrue(em.GetComponentData<DepthSampleStatus>(sample).IsValid);
+                Render(false);
+                camera.BumpCaptureEpoch();
+                raw.CaptureEpoch = 0;
+                em.SetComponentData(source, raw);
+                Render(false);
+                Publish();
+                Assert.IsFalse(em.GetComponentData<DepthSampleStatus>(sample).IsValid);
+            });
         }
 
         private static ModelAsset LoadDepthModel()
