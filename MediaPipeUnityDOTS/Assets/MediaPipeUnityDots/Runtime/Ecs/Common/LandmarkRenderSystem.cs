@@ -1,6 +1,7 @@
 using Unity.Burst;
 using MediaPipeUnityDots.Runtime.Interop;
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Transforms;
@@ -23,10 +24,69 @@ namespace MediaPipeUnityDots.Runtime.Ecs
         private const int FaceLandmarks = MpudFaceResult.LandmarksPerFace;
         private const int PoseLandmarks = MpudPoseResult.LandmarksPerPose;
 
+        private EntityQuery _changedPoints;
+        private RenderSnapshot _snapshot;
+
+        // 게시자가 같은 버퍼를 다시 써도 내용이 같으면 포인트 쿼리를 열지 않는다.
+        // 패딩 없는 값과 버퍼 길이를 순서대로 비교하고 변경된 구간만 보관한다.
+        private unsafe struct RenderSnapshot
+        {
+            public NativeList<byte> Bytes;
+            private int _offset;
+
+            public void Begin() => _offset = 0;
+
+            public bool Changed<T>(T value) where T : unmanaged
+                => Changed(&value, sizeof(T));
+
+            public bool BufferChanged<T>(DynamicBuffer<T> buffer) where T : unmanaged, IBufferElementData
+            {
+                var length = buffer.IsCreated ? buffer.Length : 0;
+                var changed = Changed(length);
+                return length == 0 ? changed : changed | Changed(buffer.GetUnsafeReadOnlyPtr(), length * sizeof(T));
+            }
+
+            private bool Changed(void* source, int size)
+            {
+                var start = _offset;
+                _offset += size;
+                if (_offset > Bytes.Length)
+                {
+                    Bytes.ResizeUninitialized(_offset);
+                }
+                else if (UnsafeUtility.MemCmp(Bytes.GetUnsafeReadOnlyPtr() + start, source, size) == 0)
+                {
+                    return false;
+                }
+
+                UnsafeUtility.MemCpy(Bytes.GetUnsafePtr() + start, source, size);
+                return true;
+            }
+
+            public bool TrackerChanged(in FilteredLandmarkStatus status, DynamicBuffer<FilteredLandmarkElement> image)
+            {
+                return Changed(status.StreamId) | Changed(status.CaptureEpoch)
+                    | Changed(status.IsValid) | Changed(status.Count) | BufferChanged(image);
+            }
+        }
+
         public void OnCreate(ref SystemState state)
         {
             state.RequireForUpdate<LandmarkPoint>();
             state.RequireForUpdate<LandmarkOverlayMapping>();
+            _changedPoints = SystemAPI.QueryBuilder()
+                .WithAll<LandmarkPoint, LocalTransform, LandmarkDepthCorrection>().Build();
+            // 포인트 생성 후에는 이 시스템만 LocalTransform을 쓴다.
+            // 변경 필터에서 제외하므로 외부에서 LocalTransform만 바꿔도 캐시는 무효화되지 않는다.
+            _changedPoints.SetChangedVersionFilter(ComponentType.ReadOnly<LandmarkPoint>());
+            _changedPoints.AddChangedVersionFilter(ComponentType.ReadOnly<LandmarkDepthCorrection>());
+            _changedPoints.AddOrderVersionFilter();
+            _snapshot.Bytes = new NativeList<byte>(Allocator.Persistent);
+        }
+
+        public void OnDestroy(ref SystemState state)
+        {
+            _snapshot.Bytes.Dispose();
         }
 
         [BurstCompile]
@@ -90,6 +150,33 @@ namespace MediaPipeUnityDots.Runtime.Ecs
             var depthSettings = SystemAPI.HasSingleton<DepthSettings>()
                 ? SystemAPI.GetSingleton<DepthSettings>()
                 : DepthSettings.Default;
+
+            _snapshot.Begin();
+            var changed = _snapshot.Changed(mapping) | _snapshot.Changed(renderMode)
+                | _snapshot.TrackerChanged(handFilteredStatus, handLandmarks)
+                | _snapshot.TrackerChanged(faceFilteredStatus, faceLandmarks)
+                | _snapshot.TrackerChanged(poseFilteredStatus, poseLandmarks);
+            if (renderMode != 0)
+            {
+                changed |= _snapshot.Changed(handStatus.IsValid) | _snapshot.Changed(poseStatus.IsValid)
+                    | _snapshot.BufferChanged(handWorld) | _snapshot.BufferChanged(poseWorld);
+                var canCorrect = hasDepth && depthStatus.IsValid && depthSettings.Enabled != 0 && depthSettings.Weight != 0f;
+                changed |= _snapshot.Changed(canCorrect);
+                if (canCorrect)
+                {
+                    changed |= _snapshot.Changed(depthSettings) | _snapshot.Changed(depthStatus.CaptureTimestampUs)
+                        | _snapshot.Changed(depthStatus.CaptureEpoch) | _snapshot.Changed(depthStatus.HandValidMask)
+                        | _snapshot.Changed(depthStatus.PoseValid) | _snapshot.Changed(handStatus.HandednessList)
+                        | _snapshot.Changed(handStatus.CaptureTimestampUs) | _snapshot.Changed(handStatus.CaptureEpoch)
+                        | _snapshot.Changed(poseStatus.CaptureTimestampUs) | _snapshot.Changed(poseStatus.CaptureEpoch)
+                        | _snapshot.BufferChanged(handDepthSamples) | _snapshot.BufferChanged(poseDepthSamples);
+                }
+            }
+
+            if (!changed && _changedPoints.IsEmpty)
+            {
+                return;
+            }
 
             var handDepths = new FixedList128Bytes<float3>();
             if (renderMode != 0 && hasHand && handFilteredStatus.IsValid != 0
