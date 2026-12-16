@@ -1,5 +1,7 @@
 using MediaPipeUnityDots.Runtime.Ecs;
+using MediaPipeUnityDots.Runtime.Interop;
 using NUnit.Framework;
+using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Transforms;
 
@@ -29,6 +31,138 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 NearClipPlane = 0f,
                 IsPerspective = 0,
             };
+        }
+
+        private static Entity CreatePoint(EntityManager manager)
+        {
+            return manager.CreateEntity(typeof(LandmarkPoint), typeof(LocalTransform), typeof(LandmarkDepthCorrection));
+        }
+
+        private static uint TransformVersion(EntityManager manager, Entity point)
+        {
+            var handle = manager.GetComponentTypeHandle<LocalTransform>(true);
+            return manager.GetChunk(point).GetChangeVersion(ref handle);
+        }
+
+        [Test]
+        public void SameTimestamp_RepublicationSkipsWrites_ButMappingTrackingAndReplacementRender()
+        {
+            using var world = new World("Landmark render");
+            var system = world.GetOrCreateSystem<LandmarkRenderSystem>();
+            var manager = world.EntityManager;
+            var point = CreatePoint(manager);
+            var source = manager.CreateEntity(typeof(LandmarkOverlayMapping), typeof(FilteredLandmarkStatus),
+                typeof(FilteredLandmarkElement), typeof(FilteredWorldLandmarkElement));
+            var mapping = Mapping();
+            var status = new FilteredLandmarkStatus { IsValid = 1, Count = MpudHandResult.LandmarksPerHand, TimestampUs = 10 };
+            var image = new FilteredLandmarkElement { X = 0.5f, Y = 0.5f };
+            void Publish()
+            {
+                manager.SetComponentData(source, mapping);
+                manager.SetComponentData(source, status);
+                var buffer = manager.GetBuffer<FilteredLandmarkElement>(source);
+                buffer.Clear();
+                buffer.Add(image);
+                system.Update(world.Unmanaged);
+            }
+
+            Publish();
+            Assert.Greater(manager.GetComponentData<LocalTransform>(point).Scale, 0f);
+            var version = TransformVersion(manager, point);
+            Publish();
+            Assert.AreEqual(version, TransformVersion(manager, point));
+            mapping.Origin.x = 2f;
+            Publish();
+            Assert.AreEqual(2f, manager.GetComponentData<LocalTransform>(point).Position.x);
+            image.X = 1f;
+            Publish();
+            Assert.AreEqual(3f, manager.GetComponentData<LocalTransform>(point).Position.x);
+            status.IsValid = 0;
+            Publish();
+            Assert.Zero(manager.GetComponentData<LocalTransform>(point).Scale);
+            version = TransformVersion(manager, point);
+            Publish();
+            Assert.AreEqual(version, TransformVersion(manager, point));
+            status.IsValid = 1;
+            Publish();
+            Assert.Greater(manager.GetComponentData<LocalTransform>(point).Scale, 0f);
+            manager.DestroyEntity(point);
+            point = CreatePoint(manager);
+            Publish();
+            Assert.AreEqual(3f, manager.GetComponentData<LocalTransform>(point).Position.x);
+        }
+
+        [Test]
+        public void SameTimestamp_ModeSampleWeightExpiryResetAndEpochUpdateDepth()
+        {
+            using var world = new World("Landmark depth");
+            var system = world.GetOrCreateSystem<LandmarkRenderSystem>();
+            var manager = world.EntityManager;
+            var point = CreatePoint(manager);
+            var source = manager.CreateEntity(typeof(LandmarkOverlayMapping), typeof(FilteredLandmarkStatus),
+                typeof(FilteredLandmarkElement), typeof(FilteredWorldLandmarkElement), typeof(HandTrackingStatus),
+                typeof(OneEuroFilterSettings), typeof(DepthSettings), typeof(DepthSampleStatus),
+                typeof(HandDepthSampleElement), typeof(PoseDepthSampleElement));
+            manager.SetComponentData(source, Mapping());
+            manager.SetComponentData(source, new FilteredLandmarkStatus
+            {
+                IsValid = 1,
+                Count = MpudHandResult.LandmarksPerHand,
+                TimestampUs = 10,
+            });
+            var images = manager.GetBuffer<FilteredLandmarkElement>(source);
+            images.Add(default);
+            images.Add(new FilteredLandmarkElement { X = 0.5f, Index = 1 });
+            var positions = manager.GetBuffer<FilteredWorldLandmarkElement>(source);
+            positions.Add(new FilteredWorldLandmarkElement { Z = -0.25f });
+            positions.Add(new FilteredWorldLandmarkElement { X = 1f, Index = 1 });
+            var raw = new HandTrackingStatus { IsValid = true, CaptureTimestampUs = 10 };
+            var settings = DepthSettings.Default;
+            settings.Enabled = 1;
+            settings.Weight = 1f;
+            var depth = new DepthSampleStatus { IsValid = true, HandValidMask = 1, CaptureTimestampUs = 10 };
+            var sample = new HandDepthSampleElement();
+            float Render()
+            {
+                manager.SetComponentData(source, raw);
+                manager.SetComponentData(source, settings);
+                manager.SetComponentData(source, depth);
+                var samples = manager.GetBuffer<HandDepthSampleElement>(source);
+                samples.Clear();
+                samples.Add(sample);
+                system.Update(world.Unmanaged);
+                return manager.GetComponentData<LocalTransform>(point).Position.z;
+            }
+
+            var flat = Render();
+            manager.SetComponentData(source, new OneEuroFilterSettings { RenderMode = 1 });
+            var baseline = Render();
+            Assert.AreEqual(flat + 0.25f, baseline, 1e-5f);
+            sample.Depth = 1f;
+            depth.CaptureTimestampUs++;
+            Assert.AreEqual(baseline + 0.05f, Render(), 1e-5f);
+            settings.Weight = 0.5f;
+            Assert.AreEqual(baseline + 0.025f, Render(), 1e-5f);
+            var version = TransformVersion(manager, point);
+            Render();
+            Assert.AreEqual(version, TransformVersion(manager, point));
+            depth.IsValid = false;
+            Assert.AreEqual(baseline, Render(), 1e-5f);
+            Assert.Zero(manager.GetComponentData<LandmarkDepthCorrection>(point).Initialized);
+            depth.IsValid = true;
+            Render();
+            sample.Depth = 0f;
+            depth.CaptureTimestampUs++;
+            Assert.Less(Render(), baseline);
+            raw.CaptureEpoch = depth.CaptureEpoch = 1;
+            Assert.AreEqual(baseline, Render(), 1e-5f);
+            Assert.AreEqual(1, manager.GetComponentData<LandmarkDepthCorrection>(point).DepthEpoch);
+            manager.SetComponentData(point, default(LandmarkDepthCorrection));
+            Render();
+            Assert.AreEqual(1, manager.GetComponentData<LandmarkDepthCorrection>(point).Initialized);
+            settings.MaxAlignmentDeltaUs = 0;
+            Render();
+            Assert.Zero(manager.GetComponentData<LandmarkDepthCorrection>(point).Initialized);
         }
 
         private static float3 Resolve(float correction, int useCorrection)
