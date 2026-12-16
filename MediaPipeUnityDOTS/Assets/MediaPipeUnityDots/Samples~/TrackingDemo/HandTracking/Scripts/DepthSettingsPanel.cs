@@ -21,6 +21,9 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
 
         private World _cachedWorld;
         private Entity _settingsEntity;
+        private World _sampleWorld;
+        private EntityQuery _sampleQuery;
+        private long? _displayedCaptureId;
 
         private VisualElement _panelElement;
         private Toggle _enabledToggle;
@@ -149,6 +152,8 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             }
 
             _statusLabel = null;
+            _displayedCaptureId = null;
+            ReleaseSampleQuery();
 
             if (_panelElement != null)
             {
@@ -239,8 +244,21 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
                 return;
             }
 
-            var found = TryGetSampleSnapshot(out var valid, out var captureId);
-            _statusLabel.text = StatusText(_settings.Enabled, found, valid, captureId);
+            var valid = false;
+            long captureId = 0;
+            var found = _settings.Enabled != 0 && TryGetSampleSnapshot(out valid, out captureId);
+            long? displayedId = found && valid && captureId != 0 ? captureId : null;
+            if (displayedId.HasValue && _displayedCaptureId == displayedId)
+            {
+                return;
+            }
+
+            _displayedCaptureId = displayedId;
+            var text = StatusText(_settings.Enabled, found, valid, captureId);
+            if (_statusLabel.text != text)
+            {
+                _statusLabel.text = text;
+            }
         }
 
         public static string StatusText(int enabled, bool found, bool valid, long captureId)
@@ -273,28 +291,42 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             captureId = 0;
 
             var world = World.DefaultGameObjectInjectionWorld;
+            if (_sampleWorld != world)
+            {
+                ReleaseSampleQuery();
+            }
+
             if (world is not { IsCreated: true })
             {
                 return false;
             }
 
-            var query = world.EntityManager.CreateEntityQuery(typeof(DepthSampleStatus));
-            try
+            if (_sampleWorld == null)
             {
-                if (query.CalculateEntityCount() != 1)
-                {
-                    return false;
-                }
+                _sampleQuery = world.EntityManager.CreateEntityQuery(typeof(DepthSampleStatus));
+                _sampleWorld = world;
+            }
 
-                var status = world.EntityManager.GetComponentData<DepthSampleStatus>(query.GetSingletonEntity());
-                valid = status.IsValid;
-                captureId = status.CaptureId;
-                return true;
-            }
-            finally
+            if (_sampleQuery.CalculateEntityCount() != 1)
             {
-                query.Dispose();
+                return false;
             }
+
+            var status = world.EntityManager.GetComponentData<DepthSampleStatus>(_sampleQuery.GetSingletonEntity());
+            valid = status.IsValid;
+            captureId = status.CaptureId;
+            return true;
+        }
+
+        private void ReleaseSampleQuery()
+        {
+            if (_sampleWorld is { IsCreated: true })
+            {
+                _sampleQuery.Dispose();
+            }
+
+            _sampleWorld = null;
+            _sampleQuery = default;
         }
 
         private bool TryGetSettingsEntity(out EntityManager entityManager, out Entity entity)

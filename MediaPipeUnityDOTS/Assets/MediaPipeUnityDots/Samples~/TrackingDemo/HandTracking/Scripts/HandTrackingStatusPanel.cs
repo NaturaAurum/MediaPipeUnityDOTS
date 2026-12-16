@@ -20,6 +20,12 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
         private PanelRenderer _panelRenderer;
 
         private readonly HandTrackingDto _dto = new HandTrackingDto();
+        private readonly (int Side, float Score)[] _hands = new (int, float)[HandTrackingDto.MaxHands];
+        private readonly string[] _parts = new string[HandTrackingDto.MaxHands];
+        private int _handCount;
+        private long? _frame;
+        private long? _timestamp;
+        private int? _points;
 
         private Label _stateLabel;
         private Label _frameLabel;
@@ -58,6 +64,10 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
         // version은 무시하고 매번 리바인딩한다. OnDisable에서 참조를 비우므로 가드 시 stale 위험이 있다.
         private void OnUIReload(PanelRenderer renderer, VisualElement root, int version)
         {
+            _frame = null;
+            _timestamp = null;
+            _points = null;
+            _handCount = -1;
             _stateLabel = root.Q<Label>("state-label");
             _frameLabel = root.Q<Label>("frame-label");
             _timestampLabel = root.Q<Label>("timestamp-label");
@@ -85,11 +95,31 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
                 return;
             }
 
-            _stateLabel.text = $"state: {(_dto.IsValid ? "tracking" : "idle")}";
-            _frameLabel.text = $"frame: {_dto.FrameCount}";
-            _timestampLabel.text = $"timestamp: {_dto.TimestampUs} us";
-            _handednessLabel.text = $"hands: {HandsText(_dto)}";
-            _confidenceLabel.text = $"points: {_dto.PointCount}";
+            var state = _dto.IsValid ? "state: tracking" : "state: idle";
+            if (_stateLabel.text != state)
+            {
+                _stateLabel.text = state;
+            }
+
+            if (_frame != _dto.FrameCount)
+            {
+                _frame = _dto.FrameCount;
+                _frameLabel.text = $"frame: {_dto.FrameCount}";
+            }
+
+            if (_timestamp != _dto.TimestampUs)
+            {
+                _timestamp = _dto.TimestampUs;
+                _timestampLabel.text = $"timestamp: {_dto.TimestampUs} us";
+            }
+
+            if (_points != _dto.PointCount)
+            {
+                _points = _dto.PointCount;
+                _confidenceLabel.text = $"points: {_dto.PointCount}";
+            }
+
+            RefreshHands();
         }
 
         private void OnResetClicked()
@@ -116,20 +146,31 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             _ => "-",
         };
 
-        private static string HandsText(HandTrackingDto dto)
+        private void RefreshHands()
         {
-            if (dto.HandCount <= 0)
+            var changed = _handCount != _dto.HandCount;
+            for (var h = 0; h < _dto.HandCount; h++)
             {
-                return "-";
+                var side = _dto.Handedness[h];
+                var score = _dto.Scores[h];
+                if (h < _handCount && _hands[h] == (side, score))
+                {
+                    continue;
+                }
+
+                _hands[h] = (side, score);
+                var part = $"{HandednessText(side)} {score:F2}";
+                changed |= _parts[h] != part;
+                _parts[h] = part;
             }
 
-            var parts = new string[dto.HandCount];
-            for (var h = 0; h < dto.HandCount; h++)
+            if (changed)
             {
-                parts[h] = $"{HandednessText(dto.Handedness[h])} {dto.Scores[h]:F2}";
+                _handCount = _dto.HandCount;
+                _handednessLabel.text = _handCount == 0
+                    ? "hands: -"
+                    : "hands: " + string.Join(" | ", _parts, 0, _handCount);
             }
-
-            return string.Join(" | ", parts);
         }
     }
 }
