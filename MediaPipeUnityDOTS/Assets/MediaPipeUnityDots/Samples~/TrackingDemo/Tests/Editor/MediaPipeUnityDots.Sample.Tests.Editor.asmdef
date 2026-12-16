@@ -4,7 +4,8 @@
         "MediaPipeUnityDots.Runtime",
         "MediaPipeUnityDots.Sample",
         "Unity.Collections",
-        "Unity.Entities"
+        "Unity.Entities",
+        "Unity.Mathematics"
     ],
     "includePlatforms": ["Editor"],
     "autoReferenced": false,
