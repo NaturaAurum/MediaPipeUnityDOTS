@@ -66,30 +66,26 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             var scaledWidth = Math.Min((int)(srcWidth * map.Scale), dstWidth);
             var scaledHeight = Math.Min((int)(srcHeight * map.Scale), dstHeight);
-            for (var c = 0; c < 3; c++)
+            var planeSize = dstWidth * dstHeight;
+            for (var y = 0; y < dstHeight; y++)
             {
-                var plane = c * dstWidth * dstHeight;
-                for (var y = 0; y < dstHeight; y++)
+                var srcY = Math.Min((int)(y / map.Scale), srcHeight - 1);
+                var srcRow = (flipVertically ? srcHeight - 1 - srcY : srcY) * srcWidth;
+                var dstRow = y * dstWidth;
+                for (var x = 0; x < dstWidth; x++)
                 {
-                    for (var x = 0; x < dstWidth; x++)
+                    var index = dstRow + x;
+                    if (x >= scaledWidth || y >= scaledHeight)
                     {
-                        float value = 0f;
-                        if (x < scaledWidth && y < scaledHeight)
-                        {
-                            var srcX = Math.Min((int)(x / map.Scale), srcWidth - 1);
-                            var srcY = Math.Min((int)(y / map.Scale), srcHeight - 1);
-                            if (flipVertically)
-                            {
-                                srcY = srcHeight - 1 - srcY;
-                            }
-
-                            var pixel = src[srcY * srcWidth + srcX];
-                            var channel = c == 0 ? pixel.r : c == 1 ? pixel.g : pixel.b;
-                            value = (channel / 255f - ImageMean[c]) / ImageStd[c];
-                        }
-
-                        dst[plane + y * dstWidth + x] = value;
+                        dst[index] = dst[planeSize + index] = dst[2 * planeSize + index] = 0f;
+                        continue;
                     }
+
+                    var srcX = Math.Min((int)(x / map.Scale), srcWidth - 1);
+                    var pixel = src[srcRow + srcX];
+                    dst[index] = (pixel.r / 255f - ImageMean[0]) / ImageStd[0];
+                    dst[planeSize + index] = (pixel.g / 255f - ImageMean[1]) / ImageStd[1];
+                    dst[2 * planeSize + index] = (pixel.b / 255f - ImageMean[2]) / ImageStd[2];
                 }
             }
         }
