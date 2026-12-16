@@ -115,7 +115,11 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 SubmitCapture(captureId);
             }
 
-            if (_service.TryTakeCompleted(out var completed))
+            if (_service.IsDiscardPending)
+            {
+                DiscardPendingCapture();
+            }
+            else if (_service.TryTakeCompleted(out var completed))
             {
                 _completedCount++;
                 PublishSample(entityManager, completed);
@@ -133,12 +137,12 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 return;
             }
 
-            if (_service.TryTakeCompleted(out _))
+            _service.Invalidate();
+            _service.TryTakeCompleted(out _);
+            if (!_service.IsBusy)
             {
                 _droppedCount++;
             }
-
-            _service.Invalidate();
         }
 
         private void OnDisable()
