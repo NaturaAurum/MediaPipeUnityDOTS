@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using MediaPipeUnityDots.Runtime.Interop;
@@ -16,6 +17,197 @@ namespace MediaPipeUnityDots.Tests.EditMode
     public sealed class TrackingResultContractTests
     {
         private const int WaitTimeoutMs = 5000;
+
+        [TestCase(nameof(WebcamFrameProvider.LatestPixels))]
+        [TestCase(nameof(WebcamFrameProvider.LatestCaptureId))]
+        [TestCase(nameof(WebcamFrameProvider.LatestCaptureTimestampUs))]
+        [TestCase(nameof(WebcamFrameProvider.LatestPixelWidth))]
+        [TestCase(nameof(WebcamFrameProvider.LatestPixelHeight))]
+        [TestCase(nameof(WebcamFrameProvider.LatestFlipVertically))]
+        [TestCase(nameof(WebcamFrameProvider.LatestStamp))]
+        public void Webcam_EarlyReadBeforeUpdate_UsesNewCaptureOnce(string first)
+        {
+            var owner = new GameObject("Synthetic", typeof(WebcamFrameProvider));
+            try
+            {
+                Assert.IsTrue(owner.TryGetComponent<WebcamFrameProvider>(out var source));
+                var update = typeof(WebcamFrameProvider).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic);
+                var frame = 1;
+                var updated = true;
+                var width = 2;
+                var height = 3;
+                var flip = false;
+                byte cameraPixel = 10;
+                var reads = 0;
+                source.FrameIndex = () => frame;
+                source.ReadMetadata = () => (updated, width, height, flip);
+                source.ReadPixels = buffer =>
+                {
+                    reads++;
+                    buffer[0].r = cameraPixel;
+                    return buffer;
+                };
+
+                update.Invoke(source, null);
+                var a = source.LatestStamp;
+                Assert.AreEqual(1, a.CaptureId);
+                Assert.Zero(reads);
+
+                // 카메라만 B로 바꾼다. 아직 프로바이더의 Update를 호출하지 않는다.
+                frame++;
+                width = 4;
+                height = 2;
+                flip = true;
+                cameraPixel = 20;
+                switch (first)
+                {
+                    case nameof(WebcamFrameProvider.LatestPixels):
+                        Assert.AreEqual(20, source.LatestPixels[0].r);
+                        break;
+                    case nameof(WebcamFrameProvider.LatestCaptureId):
+                        Assert.AreEqual(2, source.LatestCaptureId);
+                        break;
+                    case nameof(WebcamFrameProvider.LatestCaptureTimestampUs):
+                        Assert.Greater(source.LatestCaptureTimestampUs, a.CaptureTimestampUs);
+                        break;
+                    case nameof(WebcamFrameProvider.LatestPixelWidth):
+                        Assert.AreEqual(width, source.LatestPixelWidth);
+                        break;
+                    case nameof(WebcamFrameProvider.LatestPixelHeight):
+                        Assert.AreEqual(height, source.LatestPixelHeight);
+                        break;
+                    case nameof(WebcamFrameProvider.LatestFlipVertically):
+                        Assert.IsTrue(source.LatestFlipVertically);
+                        break;
+                    case nameof(WebcamFrameProvider.LatestStamp):
+                        Assert.AreEqual(2, source.LatestStamp.CaptureId);
+                        break;
+                }
+
+                Assert.AreEqual(first == nameof(WebcamFrameProvider.LatestPixels) ? 1 : 0, reads);
+                var b = source.LatestStamp;
+                Assert.AreEqual(2, b.CaptureId);
+                Assert.Greater(b.CaptureTimestampUs, a.CaptureTimestampUs);
+                var raw = source.LatestPixels;
+                Assert.AreEqual(8, raw.Length);
+                Assert.AreEqual(20, raw[0].r);
+                update.Invoke(source, null);
+                Assert.AreEqual(b, source.LatestStamp);
+                Assert.AreSame(raw, source.LatestPixels);
+                Assert.AreEqual(width, source.LatestPixelWidth);
+                Assert.AreEqual(height, source.LatestPixelHeight);
+                Assert.IsTrue(source.LatestFlipVertically);
+
+                var body = new ScriptedBody<MpudHandResult>();
+                using var service = new HandTrackingService(body);
+                body.Add(HandResult(100, 0, 0, 0f));
+                Assert.IsTrue(service.TrySubmitLatest(source));
+                Assert.AreEqual(TrackingResultStatus.NoDetection, Take(service));
+                Assert.AreEqual(b.CaptureId, service.LatestMetadata.CaptureId);
+                Assert.AreEqual(b.CaptureTimestampUs, service.LatestMetadata.CaptureTimestampUs);
+
+                frame++;
+                updated = false;
+                update.Invoke(source, null);
+                Assert.AreEqual(b, source.LatestStamp);
+                Assert.AreSame(raw, source.LatestPixels);
+                Assert.IsFalse(service.TrySubmitLatest(source));
+                Assert.AreEqual(1, reads);
+
+                // 새 영상이 없는 다음 프레임에도 아직 읽지 않은 캡처를 소비할 수 있다.
+                frame++;
+                updated = true;
+                cameraPixel = 30;
+                update.Invoke(source, null);
+                Assert.AreEqual(1, reads);
+                frame++;
+                updated = false;
+                Assert.AreEqual(30, source.LatestPixels[0].r);
+                Assert.AreEqual(3, source.LatestCaptureId);
+                Assert.AreEqual(2, reads);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Webcam_ReadsOnlyOnDemand_AndPreservesSubmittedRows(bool flip)
+        {
+            var owner = new GameObject("Synthetic", typeof(WebcamFrameProvider));
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            try
+            {
+                Assert.IsTrue(owner.TryGetComponent<WebcamFrameProvider>(out var source));
+                var reads = 0;
+                source.ReadPixels = buffer =>
+                {
+                    reads++;
+                    for (var i = 0; i < buffer.Length; i++)
+                    {
+                        buffer[i].r = (byte)(source.LatestCaptureId * 10 + i);
+                    }
+                    return buffer;
+                };
+
+                var body = new ScriptedBody<MpudHandResult>();
+                Color32[] submitted = null;
+                body.OnInvoke = item =>
+                {
+                    entered.Set();
+                    release.Wait(WaitTimeoutMs);
+                    submitted = item.Pixels;
+                };
+                using var service = new HandTrackingService(body);
+                source.RecordCapture(2, 2, false);
+                var firstTime = source.LatestCaptureTimestampUs;
+                source.RecordCapture(2, 3, flip);
+                var stamp = source.LatestStamp;
+                Assert.Greater(stamp.CaptureTimestampUs, firstTime);
+                Assert.Zero(reads);
+
+                body.Add(HandResult(100, 0, 0, 0f));
+                Assert.IsTrue(service.TrySubmitLatest(source));
+                Assert.IsTrue(entered.Wait(WaitTimeoutMs));
+                var raw = source.LatestPixels;
+                Assert.AreEqual(20, raw[0].r);
+                Assert.AreEqual(1, reads);
+                source.RecordCapture(2, 3, false);
+                Assert.IsFalse(service.TrySubmitLatest(source));
+                Assert.AreEqual(1, reads);
+                Assert.AreSame(raw, source.LatestPixels);
+                Assert.AreEqual(30, raw[0].r);
+                release.Set();
+                Assert.AreEqual(TrackingResultStatus.NoDetection, Take(service));
+                Assert.AreEqual(stamp.CaptureTimestampUs, service.LatestMetadata.CaptureTimestampUs);
+                CollectionAssert.AreEqual(flip ? new byte[] { 24, 25, 22, 23, 20, 21 }
+                    : new byte[] { 20, 21, 22, 23, 24, 25 }, Array.ConvertAll(submitted, p => p.r));
+
+                body.Add(HandResult(200, 0, 0, 0f));
+                Assert.IsTrue(service.TrySubmitLatest(source));
+                Assert.AreEqual(TrackingResultStatus.NoDetection, Take(service));
+                Assert.IsFalse(service.TrySubmitLatest(source));
+                service.ResetTracker();
+                source.BumpCaptureEpoch();
+                body.Add(HandResult(300, 0, 0, 0f));
+                Assert.IsTrue(SpinWait.SpinUntil(() => service.TrySubmitLatest(source), WaitTimeoutMs));
+                Assert.AreEqual(TrackingResultStatus.NoDetection, Take(service));
+                Assert.AreEqual(source.CaptureEpoch, service.LatestMetadata.CaptureEpoch);
+                Assert.AreEqual(2, reads);
+                source.RecordCapture(3, 1, true);
+                Assert.AreEqual(3, source.LatestPixels.Length);
+                Assert.AreEqual(40, source.LatestPixels[0].r);
+                Assert.AreEqual(3, reads);
+            }
+            finally
+            {
+                release.Set();
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
 
         [Test]
         public void HandService_PollDistinguishesResultLossFaultResetStaleAndDisposed()
@@ -312,6 +504,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
         private sealed class ScriptedBody<T> : ITrackerWorkerBody<T> where T : unmanaged
         {
             private readonly Queue<Plan> _plans = new();
+            public Action<TrackerWorkItem> OnInvoke;
 
             public void Add(T result, bool ok = true, string error = null)
             {
@@ -324,6 +517,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
 
             public bool Invoke(in TrackerWorkItem item, out T completed, out string error)
             {
+                OnInvoke?.Invoke(item);
                 var plan = _plans.Dequeue();
                 completed = plan.Result;
                 error = plan.Error;

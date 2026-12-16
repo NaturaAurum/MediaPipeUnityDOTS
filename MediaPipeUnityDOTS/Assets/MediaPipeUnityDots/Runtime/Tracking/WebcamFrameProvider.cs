@@ -17,19 +17,65 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private int _requestedFps = 30;
 
         /// <summary>
-        /// Update에서 읽은 최신 raw 픽셀. 얼굴 등 다른 트래커와 웹캠을 공유한다.
+        /// 메인 스레드에서 처음 요청할 때만 읽는다. 다음 캡처에서 버퍼를 재사용한다.
         /// </summary>
-        public Color32[] LatestPixels => _pixelBuffer;
+        public Color32[] LatestPixels
+        {
+            get
+            {
+                RefreshCapture();
+                if (_pixelsPending)
+                {
+                    var count = checked(_width * _height);
+                    if (_pixelBuffer == null || _pixelBuffer.Length != count)
+                    {
+                        _pixelBuffer = new Color32[count];
+                    }
 
-        public int LatestPixelWidth { get; private set; }
+                    _pixelBuffer = ReadPixels(_pixelBuffer);
+                    _pixelsPending = false;
+                }
 
-        public int LatestPixelHeight { get; private set; }
+                return _pixelBuffer;
+            }
+        }
 
-        public bool LatestFlipVertically { get; private set; }
+        internal Func<Color32[], Color32[]> ReadPixels;
+        internal Func<int> FrameIndex = () => Time.frameCount;
+        internal Func<(bool Updated, int Width, int Height, bool Flip)> ReadMetadata;
+        private int? _recordedFrame;
+        private bool _pixelsPending;
+        private int _width;
+        private int _height;
+        private bool _flipVertically;
 
-        public long LatestCaptureId => _latestCaptureId;
+        internal CaptureStamp LatestStamp
+        {
+            get
+            {
+                RefreshCapture();
+                return new CaptureStamp(_latestCaptureId, _latestCaptureTimestampUs, _captureEpoch);
+            }
+        }
 
-        public long LatestCaptureTimestampUs => _latestCaptureTimestampUs;
+        public int LatestPixelWidth
+        {
+            get { RefreshCapture(); return _width; }
+        }
+
+        public int LatestPixelHeight
+        {
+            get { RefreshCapture(); return _height; }
+        }
+
+        public bool LatestFlipVertically
+        {
+            get { RefreshCapture(); return _flipVertically; }
+        }
+
+        public long LatestCaptureId => LatestStamp.CaptureId;
+
+        public long LatestCaptureTimestampUs => LatestStamp.CaptureTimestampUs;
 
         public long CaptureEpoch => _captureEpoch;
 
@@ -62,45 +108,67 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        private void Update()
+        private void Update() => RefreshCapture();
+
+        // 다른 컴포넌트의 Update가 먼저 실행돼도 같은 Unity 프레임에서는 한 번만 기록한다.
+        private void RefreshCapture()
         {
-            if (_webCamTexture == null)
+            if (ReadMetadata == null)
             {
                 return;
             }
 
-            if (!_webCamTexture.didUpdateThisFrame)
+            var frame = FrameIndex();
+            if (_recordedFrame == frame)
             {
                 return;
+            }
+
+            var metadata = ReadMetadata();
+            if (!metadata.Updated)
+            {
+                return;
+            }
+
+            if (metadata.Width <= 0 || metadata.Height <= 0)
+            {
+                _pixelsPending = false;
+                _pixelBuffer = null;
+                return;
+            }
+
+            _recordedFrame = frame;
+            RecordCapture(metadata.Width, metadata.Height, metadata.Flip);
+        }
+
+        private (bool Updated, int Width, int Height, bool Flip) ReadWebcamMetadata()
+        {
+            if (!_webCamTexture.didUpdateThisFrame)
+            {
+                return default;
             }
 
             var width = _webCamTexture.width;
             var height = _webCamTexture.height;
-            if (width <= 0 || height <= 0)
-            {
-                return;
-            }
-
-            var pixelCount = checked(width * height);
-            if (_pixelBuffer == null || _pixelBuffer.Length != pixelCount)
-            {
-                _pixelBuffer = new Color32[pixelCount];
-            }
-
-            _webCamTexture.GetPixels32(_pixelBuffer);
-
-            var flipVertically = _webCamTexture.videoVerticallyMirrored;
-            LatestPixelWidth = width;
-            LatestPixelHeight = height;
-            LatestFlipVertically = flipVertically;
-            _latestCaptureId++;
-            _latestCaptureTimestampUs = _captureClock.NextTimestampUs();
-            if (!_hasLoggedRuntimeMetadata)
+            var flip = _webCamTexture.videoVerticallyMirrored;
+            if (!_hasLoggedRuntimeMetadata && width > 0 && height > 0)
             {
                 MpudLog.Log(
-                    $"[MPUD] Webcam ready: {width}x{height} | mirrored={_webCamTexture.videoVerticallyMirrored} | rotation={_webCamTexture.videoRotationAngle} | flipVerticalSubmit={flipVertically}");
+                    $"[MPUD] Webcam ready: {width}x{height} | mirrored={flip} | rotation={_webCamTexture.videoRotationAngle} | flipVerticalSubmit={flip}");
                 _hasLoggedRuntimeMetadata = true;
             }
+
+            return (true, width, height, flip);
+        }
+
+        internal void RecordCapture(int width, int height, bool flipVertically)
+        {
+            _width = width;
+            _height = height;
+            _flipVertically = flipVertically;
+            _latestCaptureId++;
+            _latestCaptureTimestampUs = _captureClock.NextTimestampUs();
+            _pixelsPending = true;
         }
 
         private void OnDisable()
@@ -125,6 +193,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             _webCamTexture = new WebCamTexture(devices[0].name, _requestedWidth, _requestedHeight, _requestedFps);
             _webCamTexture.Play();
+            ReadPixels = _webCamTexture.GetPixels32;
+            ReadMetadata = ReadWebcamMetadata;
 
             _pixelBuffer = null;
             _captureEpoch++;
@@ -148,6 +218,10 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 _webCamTexture = null;
             }
 
+            ReadPixels = null;
+            ReadMetadata = null;
+            _recordedFrame = null;
+            _pixelsPending = false;
             _pixelBuffer = null;
             _hasLoggedRuntimeMetadata = false;
         }

@@ -113,24 +113,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
 
             // 완료 수신은 픽셀·해상도 가드보다 먼저 수행한다.
-            var pixels = _webcamSource.LatestPixels;
-            var width = _webcamSource.LatestPixelWidth;
-            var height = _webcamSource.LatestPixelHeight;
-            if (pixels == null || width <= 0 || height <= 0)
-            {
-                return;
-            }
-
-            var stamp = new CaptureStamp(
-                _webcamSource.LatestCaptureId,
-                _webcamSource.LatestCaptureTimestampUs,
-                _webcamSource.CaptureEpoch);
-            if (stamp.CaptureId == 0)
-            {
-                return;
-            }
-
-            if (_service.TrySubmit(pixels, width, height, _webcamSource.LatestFlipVertically, stamp))
+            if (_service.TrySubmitLatest(_webcamSource))
             {
                 _submitCount++;
             }

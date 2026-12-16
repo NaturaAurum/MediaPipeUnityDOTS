@@ -55,11 +55,17 @@ namespace MediaPipeUnityDots.Runtime.Input
                 throw new ArgumentException("destination length must match width * height.", nameof(destination));
             }
 
-            for (var row = 0; row < height; row++)
+            // 두 배열의 크기를 위에서 검증했으므로 행마다 배열 검사를 반복하지 않는다.
+            unsafe
             {
-                var sourceIndex = (height - 1 - row) * width;
-                var destinationIndex = row * width;
-                Array.Copy(source, sourceIndex, destination, destinationIndex, width);
+                var rowBytes = (long)width * sizeof(Color32);
+                fixed (Color32* src = source, dst = destination)
+                {
+                    for (var row = 0; row < height; row++)
+                    {
+                        Buffer.MemoryCopy(src + (height - 1 - row) * width, dst + row * width, rowBytes, rowBytes);
+                    }
+                }
             }
         }
 

@@ -1,4 +1,5 @@
 using System;
+using MediaPipeUnityDots.Runtime.Input;
 using UnityEngine;
 
 namespace MediaPipeUnityDots.Runtime.Tracking
@@ -16,14 +17,17 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         public Color32[] Input => _input;
 
+        internal bool CanOffer(CaptureStamp stamp) =>
+            stamp.CaptureId > 0 && stamp.CaptureEpoch >= 0
+            && (!_hasAccepted || stamp.CaptureEpoch > _acceptedEpoch
+                || (stamp.CaptureEpoch == _acceptedEpoch && stamp.CaptureId > _acceptedId));
+
         /// <summary>
         /// 새 캡처면 true. 같은 (epoch, id) 반복이면 false.
         /// </summary>
         public bool Offer(CaptureStamp stamp)
         {
-            if (stamp.CaptureId <= 0 || stamp.CaptureEpoch < 0
-                || (_hasAccepted && (stamp.CaptureEpoch < _acceptedEpoch
-                    || (stamp.CaptureEpoch == _acceptedEpoch && stamp.CaptureId <= _acceptedId))))
+            if (!CanOffer(stamp))
             {
                 return false;
             }
@@ -44,12 +48,28 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 throw new ArgumentNullException(nameof(source));
             }
 
+            EnsureCapacity(pixelCount);
+            Array.Copy(source, _input, pixelCount);
+        }
+
+        internal void CopyInput(Color32[] source, int width, int height, bool flipVertically)
+        {
+            if (!flipVertically)
+            {
+                CopyInput(source, source.Length);
+                return;
+            }
+
+            EnsureCapacity(source.Length);
+            ImageFrameConverter.FlipVertical(source, _input, width, height);
+        }
+
+        private void EnsureCapacity(int pixelCount)
+        {
             if (_input.Length != pixelCount)
             {
                 _input = new Color32[pixelCount];
             }
-
-            Array.Copy(source, _input, pixelCount);
         }
 
         public void Reset()
