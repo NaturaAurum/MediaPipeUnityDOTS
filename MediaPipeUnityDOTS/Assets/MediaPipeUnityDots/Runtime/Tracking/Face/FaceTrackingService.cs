@@ -97,7 +97,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             ThrowIfDisposed();
             return _snapshot.GetBlendshapeCount(face);
         }
-        
+
         public int LatestBlendshapeCount => _snapshot.FaceCount > 0 ? _snapshot.GetBlendshapeCount(0) : 0;
 
         /// <summary>
@@ -145,7 +145,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 return false;
             }
 
-            _submitGate.CopyInput(pixels, pixelCount);
+            _submitGate.CopyInput(pixels, width, height, flipVertically);
             var submitTimestampUs = _timestampGenerator.NextTimestampUs();
             _lastSubmittedTimestampUs = submitTimestampUs;
             var item = new TrackerWorkItem
@@ -154,7 +154,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 Pixels = _submitGate.Input,
                 Width = width,
                 Height = height,
-                FlipVertically = flipVertically,
                 SubmitTimestampUs = submitTimestampUs,
             };
 
@@ -285,7 +284,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             private readonly float _minDetectionConfidence;
             private readonly float _minTrackingConfidence;
             private IntPtr _trackerHandle;
-            private Color32[] _flipBuffer;
 
             public FaceWorkerBody(string modelPath, int numFaces, float minDetectionConfidence, float minTrackingConfidence)
             {
@@ -336,17 +334,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 }
 
                 var submitPixels = item.Pixels;
-                if (item.FlipVertically)
-                {
-                    if (_flipBuffer == null || _flipBuffer.Length != pixelCount)
-                    {
-                        _flipBuffer = new Color32[pixelCount];
-                    }
-
-                    ImageFrameConverter.FlipVertical(item.Pixels, _flipBuffer, item.Width, item.Height);
-                    submitPixels = _flipBuffer;
-                }
-
                 GCHandle pinnedHandle = default;
                 try
                 {
@@ -390,7 +377,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             public void ResetBody()
             {
                 DestroyTracker();
-                _flipBuffer = null;
                 Create();
             }
 
@@ -418,6 +404,14 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 Marshal.WriteByte(ptr, bytes.Length, 0);
                 return ptr;
             }
+        }
+
+        internal bool TrySubmitLatest(WebcamFrameProvider source)
+        {
+            var stamp = source.LatestStamp;
+            return _submitGate.CanOffer(stamp) && _worker.IsAccepting
+                && source.LatestPixels is { } pixels
+                && TrySubmit(pixels, source.LatestPixelWidth, source.LatestPixelHeight, source.LatestFlipVertically, stamp);
         }
 
         private void ThrowIfDisposed()

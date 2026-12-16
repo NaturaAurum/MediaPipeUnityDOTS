@@ -115,18 +115,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     _lastCopiedTimestamp = _service.LatestTimestampUs;
                 }
             }
-            var pixels = _webcamSource.LatestPixels;
-            var width = _webcamSource.LatestPixelWidth;
-            var height = _webcamSource.LatestPixelHeight;
-            if (pixels == null || width <= 0 || height <= 0)
-            {
-                return;
-            }
-
-
-            // 수신한 완료를 먼저 비워야 단일 슬롯 결과가 덮어쓰이지 않는다.
-            var stamp = new CaptureStamp(_webcamSource.LatestCaptureId, _webcamSource.LatestCaptureTimestampUs, _webcamSource.CaptureEpoch);
-            if (_service.TrySubmit(pixels, width, height, _webcamSource.LatestFlipVertically, stamp))
+            if (_service.TrySubmitLatest(_webcamSource))
             {
                 _submitCount++;
                 if (ShouldLogSubmit())

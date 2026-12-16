@@ -151,7 +151,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 return false;
             }
 
-            _submitGate.CopyInput(pixels, pixelCount);
+            _submitGate.CopyInput(pixels, width, height, flipVertically);
 
             var submitTimestampUs = _timestampGenerator.NextTimestampUs();
             _lastSubmittedTimestampUs = submitTimestampUs;
@@ -161,7 +161,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 Pixels = _submitGate.Input,
                 Width = width,
                 Height = height,
-                FlipVertically = flipVertically,
                 SubmitTimestampUs = submitTimestampUs,
             };
             if (!_worker.TrySubmit(in item))
@@ -264,7 +263,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         /// <summary>
         /// tracker를 destroy + recreate한다.
-        /// snapshot, timestampGen, flipBuffer를 모두 초기화한다.
+        /// snapshot과 timestampGen을 초기화한다.
         /// timestamp generator reset은 이 경로에서만 수행한다.
         /// </summary>
         public void ResetTracker()
@@ -308,7 +307,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             private readonly string _modelPath;
             private readonly int _numHands;
             private IntPtr _trackerHandle;
-            private Color32[] _flipBuffer;
 
             public HandWorkerBody(string modelPath, int numHands)
             {
@@ -365,17 +363,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     return false;
                 }
 
-                if (item.FlipVertically)
-                {
-                    if (_flipBuffer == null || _flipBuffer.Length != pixelCount)
-                    {
-                        _flipBuffer = new Color32[pixelCount];
-                    }
-
-                    ImageFrameConverter.FlipVertical(item.Pixels, _flipBuffer, item.Width, item.Height);
-                    submitPixels = _flipBuffer;
-                }
-
                 GCHandle pinnedHandle = default;
                 try
                 {
@@ -419,7 +406,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             public void ResetBody()
             {
                 DestroyTracker();
-                _flipBuffer = null;
                 Create();
             }
 
@@ -438,6 +424,14 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 MpudBridge.mpud_destroy_hand_tracker(_trackerHandle);
                 _trackerHandle = IntPtr.Zero;
             }
+        }
+
+        internal bool TrySubmitLatest(WebcamFrameProvider source)
+        {
+            var stamp = source.LatestStamp;
+            return _submitGate.CanOffer(stamp) && _worker.IsAccepting
+                && source.LatestPixels is { } pixels
+                && TrySubmit(pixels, source.LatestPixelWidth, source.LatestPixelHeight, source.LatestFlipVertically, stamp);
         }
 
         private void ThrowIfDisposed()

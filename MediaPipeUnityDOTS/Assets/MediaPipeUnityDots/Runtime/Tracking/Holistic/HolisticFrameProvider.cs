@@ -108,19 +108,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
 
             // 카메라 입력이 없어도 완료 결과는 먼저 수신한다.
-            var pixels = _webcamSource.LatestPixels;
-            var width = _webcamSource.LatestPixelWidth;
-            var height = _webcamSource.LatestPixelHeight;
-            if (pixels == null || width <= 0 || height <= 0)
-            {
-                return;
-            }
-
-            var stamp = new CaptureStamp(
-                _webcamSource.LatestCaptureId,
-                _webcamSource.LatestCaptureTimestampUs,
-                _webcamSource.CaptureEpoch);
-            if (_service.TrySubmit(pixels, width, height, _webcamSource.LatestFlipVertically, stamp))
+            if (_service.TrySubmitLatest(_webcamSource))
             {
                 _submitCount++;
             }
