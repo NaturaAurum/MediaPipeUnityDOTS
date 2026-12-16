@@ -29,6 +29,13 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
 
         private World _cachedWorld;
         private Entity _mappingEntity;
+        private LandmarkOverlayMapping _mapping;
+        private Quaternion _rotation;
+        private Quaternion _quadRotation;
+        private Vector3 _quadScale;
+        private float _screenAspect;
+        private float _videoAspect;
+        private bool _published;
 
         private Material _material;
         private bool _visible = true;
@@ -66,6 +73,8 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             _quadRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             _quadRenderer.receiveShadows = false;
             _quadRenderer.enabled = _visible;
+            _mapping.IsValid = 0;
+            _published = false;
         }
 
         private void LateUpdate()
@@ -76,17 +85,31 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             }
 
             var video = _provider.VideoTexture;
-            if (video == null || video.width <= 0 || video.height <= 0)
+            var width = video != null ? video.width : 0;
+            var height = video != null ? video.height : 0;
+            var valid = width > 0 && height > 0;
+            var show = valid && _visible;
+            if (_quadRenderer.enabled != show)
             {
-                _quadRenderer.enabled = false;
-                PublishOverlayMappingInvalid();
-                return;
+                _quadRenderer.enabled = show;
             }
 
-            _quadRenderer.enabled = _visible;
-            FitQuadToFrustum();
-            UpdateCoverUv(video, out var uvScale, out var uvOffset);
-            PublishOverlayMapping(video, uvScale, uvOffset);
+            if (valid)
+            {
+                if (_material.mainTexture != video)
+                {
+                    _material.mainTexture = video;
+                }
+
+                UpdateMapping((float)width / height, video.videoVerticallyMirrored);
+            }
+            else if (_mapping.IsValid != 0)
+            {
+                _mapping.IsValid = 0;
+                _published = false;
+            }
+
+            PublishOverlayMapping();
         }
 
         private void OnDisable()
@@ -98,26 +121,70 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             }
         }
 
-        private void FitQuadToFrustum()
+        private void UpdateMapping(float videoAspect, bool mirrored)
         {
-            var cameraTransform = _camera.transform;
-            _quadRenderer.transform.SetPositionAndRotation(
-                cameraTransform.position + cameraTransform.forward * BackgroundDistance,
-                cameraTransform.rotation);
-            var height = _camera.orthographic
+            _camera.transform.GetPositionAndRotation(out var position, out var rotation);
+            var aspect = _camera.aspect;
+            var orthographic = _camera.orthographic;
+            var height = orthographic
                 ? 2f * _camera.orthographicSize
                 : 2f * BackgroundDistance * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad);
-            _quadRenderer.transform.localScale = new Vector3(height * _camera.aspect, height, 1f);
-        }
-        private void UpdateCoverUv(WebCamTexture video, out Vector2 uvScale, out Vector2 uvOffset)
-        {
-            if (_material.mainTexture != video)
+            var near = _camera.nearClipPlane;
+            var first = _mapping.IsValid == 0;
+            var quad = _quadRenderer.transform;
+            quad.GetPositionAndRotation(out var quadPosition, out var quadRotation);
+            var poseChanged = first || !position.Equals((Vector3)_mapping.CameraPosition) || !rotation.Equals(_rotation) ||
+                              !quadPosition.Equals((Vector3)_mapping.Origin) || !quadRotation.Equals(_quadRotation);
+            var scale = new Vector3(height * aspect, height, 1f);
+            var resize = !quad.localScale.Equals(scale);
+            var sizeChanged = resize || !_quadScale.Equals(scale);
+            var uvChanged = first || aspect != _screenAspect || videoAspect != _videoAspect ||
+                            mirrored != (_mapping.Flipped != 0);
+            if (!poseChanged && !sizeChanged && !uvChanged && near == _mapping.NearClipPlane &&
+                orthographic == (_mapping.IsPerspective == 0))
             {
-                _material.mainTexture = video;
+                return;
             }
 
-            var videoAspect = (float)video.width / video.height;
-            var screenAspect = _camera.aspect;
+            if (poseChanged || sizeChanged)
+            {
+                if (poseChanged)
+                {
+                    quad.SetPositionAndRotation(position + rotation * Vector3.forward * BackgroundDistance, rotation);
+                    _rotation = rotation;
+                    _mapping.CameraPosition = position;
+                    // 부모 좌표계 변환의 반올림 오차까지 포함한 실제 적용값을 비교한다.
+                    quad.GetPositionAndRotation(out var origin, out _quadRotation);
+                    _mapping.Origin = origin;
+                    _mapping.Forward = quad.forward;
+                }
+
+                if (resize)
+                {
+                    quad.localScale = scale;
+                }
+
+                _quadScale = scale;
+
+                _mapping.AxisX = (float3)quad.right * scale.x;
+                _mapping.AxisY = (float3)quad.up * scale.y;
+            }
+
+            if (uvChanged)
+            {
+                UpdateCoverUv(videoAspect, aspect, mirrored);
+                _videoAspect = videoAspect;
+                _screenAspect = aspect;
+            }
+
+            _mapping.IsValid = 1;
+            _mapping.NearClipPlane = near;
+            _mapping.IsPerspective = orthographic ? 0 : 1;
+            _published = false;
+        }
+
+        private void UpdateCoverUv(float videoAspect, float screenAspect, bool mirrored)
+        {
             var scale = Vector2.one;
             var offset = Vector2.zero;
             if (videoAspect > screenAspect)
@@ -132,7 +199,7 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             }
 
             // ponytail: videoRotationAngle 보정 없음, landscape 웹캠 가정. portrait 필요 시 반영.
-            if (video.videoVerticallyMirrored)
+            if (mirrored)
             {
                 offset.y += scale.y;
                 scale.y = -scale.y;
@@ -140,64 +207,28 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
 
             _material.mainTextureScale = scale;
             _material.mainTextureOffset = offset;
-            uvScale = scale;
-            uvOffset = offset;
+            _mapping.Flipped = mirrored ? 1 : 0;
+            _mapping.UvScaleX = scale.x;
+            _mapping.UvOffsetX = offset.x;
+            _mapping.UvScaleY = scale.y;
+            _mapping.UvOffsetY = offset.y;
         }
 
-        private void PublishOverlayMappingInvalid()
+        private void PublishOverlayMapping()
         {
-            if (!TryGetMappingEntity(out var entityManager, out var entity))
-            {
-                return;
-            }
-
-            var mapping = entityManager.GetComponentData<LandmarkOverlayMapping>(entity);
-            mapping.IsValid = 0;
-            entityManager.SetComponentData(entity, mapping);
-        }
-
-        private void PublishOverlayMapping(WebCamTexture video, Vector2 uvScale, Vector2 uvOffset)
-        {
-            if (!TryGetMappingEntity(out var entityManager, out var entity))
-            {
-                return;
-            }
-
-            var quadTransform = _quadRenderer.transform;
-            entityManager.SetComponentData(entity, new LandmarkOverlayMapping
-            {
-                IsValid = 1,
-                Flipped = video.videoVerticallyMirrored ? 1 : 0,
-                UvScaleX = uvScale.x,
-                UvOffsetX = uvOffset.x,
-                UvScaleY = uvScale.y,
-                UvOffsetY = uvOffset.y,
-                Origin = quadTransform.position,
-                AxisX = (float3)quadTransform.right * quadTransform.localScale.x,
-                AxisY = (float3)quadTransform.up * quadTransform.localScale.y,
-                Forward = quadTransform.forward,
-                CameraPosition = _camera.transform.position,
-                NearClipPlane = _camera.nearClipPlane,
-                IsPerspective = _camera.orthographic ? 0 : 1,
-            });
-        }
-
-        private bool TryGetMappingEntity(out EntityManager entityManager, out Entity entity)
-        {
-            entityManager = default;
-            entity = Entity.Null;
-
             var world = World.DefaultGameObjectInjectionWorld;
             if (world is not { IsCreated: true })
             {
-                return false;
+                return;
             }
 
-            if (_cachedWorld != world || _mappingEntity == Entity.Null)
+            var entityManager = world.EntityManager;
+            if (_cachedWorld != world || !entityManager.HasComponent<LandmarkOverlayMapping>(_mappingEntity))
             {
                 _cachedWorld = world;
+                _published = false;
                 _mappingEntity = Entity.Null;
-                var query = world.EntityManager.CreateEntityQuery(typeof(LandmarkOverlayMapping));
+                var query = entityManager.CreateEntityQuery(typeof(LandmarkOverlayMapping));
                 try
                 {
                     if (query.CalculateEntityCount() == 1)
@@ -212,19 +243,24 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
 
                 if (_mappingEntity == Entity.Null)
                 {
-                    _mappingEntity = world.EntityManager.CreateEntity(typeof(LandmarkOverlayMapping));
+                    _mappingEntity = entityManager.CreateEntity(typeof(LandmarkOverlayMapping));
                 }
             }
 
-            if (!world.EntityManager.Exists(_mappingEntity))
+            if (_published)
             {
-                _mappingEntity = Entity.Null;
-                return false;
+                return;
             }
 
-            entityManager = world.EntityManager;
-            entity = _mappingEntity;
-            return true;
+            var mapping = _mapping;
+            if (mapping.IsValid == 0)
+            {
+                mapping = entityManager.GetComponentData<LandmarkOverlayMapping>(_mappingEntity);
+                mapping.IsValid = 0;
+            }
+
+            entityManager.SetComponentData(_mappingEntity, mapping);
+            _published = true;
         }
     }
 }
