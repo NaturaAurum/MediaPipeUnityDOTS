@@ -37,7 +37,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private EntityQuery _poseQuery;
         private EntityQuery _settingsQuery;
         private bool _queriesCreated;
-        private readonly CaptureSnapshotRing _ring = new();
+        private CaptureSnapshotRing _ring;
         private readonly int[] _handedness = new int[CaptureSnapshotRing.MaxHands];
         private readonly float[] _handXY = new float[CaptureSnapshotRing.MaxHands * CaptureSnapshotRing.HandLandmarks * 2];
         private readonly float[] _poseXY = new float[CaptureSnapshotRing.PoseLandmarks * 2];
@@ -79,12 +79,20 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         private void LateUpdate()
         {
-            if (_service == null || _webcamSource == null)
+            if (_webcamSource == null || !TryGetEntityManager(out var entityManager))
             {
                 return;
             }
 
-            if (!TryGetEntityManager(out var entityManager))
+            var settings = ReadSettings(entityManager);
+            if (settings.Enabled == 0)
+            {
+                DiscardPendingCapture();
+                ClearPublishedSampleIfOwned(entityManager);
+                return;
+            }
+
+            if (_service == null && !TryInitializeService())
             {
                 return;
             }
@@ -93,25 +101,13 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             if (_lastWebcamEpoch != webcamEpoch)
             {
                 _service.Invalidate();
-                _publishedCaptureTimestampUs = 0;
+                ClearPublishedSampleIfOwned(entityManager);
                 _lastSubmittedCaptureId = 0;
                 _lastWebcamEpoch = webcamEpoch;
             }
 
+            _ring ??= new CaptureSnapshotRing();
             ObserveSnapshots(entityManager);
-            var settings = ReadSettings(entityManager);
-            if (settings.Enabled == 0)
-            {
-                if (_service.TryTakeCompleted(out _))
-                {
-                    _droppedCount++;
-                }
-
-                _service.Invalidate();
-                ClearPublishedSampleIfOwned(entityManager);
-                return;
-            }
-
             ExpirePublishedSample(entityManager, settings);
             var captureId = _webcamSource.LatestCaptureId;
             if (captureId != 0 && captureId != _lastSubmittedCaptureId && !_service.IsBusy)
@@ -130,6 +126,21 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
+        private void DiscardPendingCapture()
+        {
+            if (_service is not { IsBusy: true })
+            {
+                return;
+            }
+
+            if (_service.TryTakeCompleted(out _))
+            {
+                _droppedCount++;
+            }
+
+            _service.Invalidate();
+        }
+
         private void OnDisable()
         {
             WriteResetStateIfPossible();
@@ -138,19 +149,30 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         private void OnDestroy() => DisposeResources();
 
+        private bool TryInitializeService()
+        {
+            try
+            {
+                _service = new DepthInferenceService(_modelAsset, _useGpu ? BackendType.GPUCompute : BackendType.CPU);
+                if (!_service.IsReady)
+                {
+                    throw new InvalidOperationException($"Depth worker not ready: {_service.LastError}");
+                }
+
+                MpudLog.Log("[MPUD] Depth provider started.");
+                return true;
+            }
+            catch (Exception exception)
+            {
+                MpudLog.Error($"[MPUD] Failed to initialize depth provider: {exception}");
+                DisposeResources();
+                enabled = false;
+                return false;
+            }
+        }
+
         private void InitializeResources()
         {
-            if (_service != null)
-            {
-                return;
-            }
-
-            _service = new DepthInferenceService(_modelAsset, _useGpu ? BackendType.GPUCompute : BackendType.CPU);
-            if (!_service.IsReady)
-            {
-                throw new InvalidOperationException($"Depth worker not ready: {_service.LastError}");
-            }
-
             _inputBuffer = null;
             _inputWidth = 0;
             _inputHeight = 0;
@@ -166,8 +188,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             _hasLoggedOwnershipConflict = false;
 
             TryGetEntityManager(out _);
-
-            MpudLog.Log("[MPUD] Depth provider started.");
         }
 
         private void DisposeResources()
@@ -432,16 +452,19 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             var defaultWorld = World.DefaultGameObjectInjectionWorld;
             if (defaultWorld is not { IsCreated: true })
             {
+                WriteResetStateIfPossible();
                 _ecsWorld = null;
                 _singletonEntity = Entity.Null;
                 DisposeQueries();
-                _service?.Invalidate();
+                DiscardPendingCapture();
                 _publishedCaptureTimestampUs = 0;
                 return false;
             }
 
             if (_ecsWorld == null || _ecsWorld != defaultWorld || !_ecsWorld.IsCreated)
             {
+                WriteResetStateIfPossible();
+                _ring = null;
                 _ecsWorld = defaultWorld;
                 _singletonEntity = Entity.Null;
                 DisposeQueries();
