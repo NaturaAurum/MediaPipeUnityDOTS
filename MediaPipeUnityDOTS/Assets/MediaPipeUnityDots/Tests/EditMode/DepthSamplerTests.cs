@@ -40,6 +40,45 @@ namespace MediaPipeUnityDots.Tests.EditMode
         }
 
         [Test]
+        public void Preprocess_PreservesNchwAcrossPaddingBoundary(
+            [Values(13, 14, 15)] int shortSide, [Values] bool portrait, [Values] bool flip)
+        {
+            var width = portrait ? shortSide : 28;
+            var height = portrait ? 28 : shortSide;
+            var dstWidth = portrait && shortSide <= 14 ? 14 : 28;
+            var dstHeight = !portrait && shortSide <= 14 ? 14 : 28;
+            var planeSize = dstWidth * dstHeight;
+            var src = new Color32[4 * width * height];
+            for (var i = 0; i < src.Length; i++)
+            {
+                src[i] = new Color32((byte)(i % 79), (byte)(80 + i % 83), (byte)(164 + i % 89), 255);
+            }
+
+            var dst = new float[3 * planeSize];
+            System.Array.Fill(dst, float.NaN);
+            DepthSampler.Preprocess(src, 2 * width, 2 * height, flip, dst, dstWidth, dstHeight, out var map);
+            Assert.AreEqual(dstWidth, map.PaddedWidth);
+            Assert.AreEqual(dstHeight, map.PaddedHeight);
+            Assert.AreEqual(0.5f, map.Scale);
+
+            var expected = new float[dst.Length];
+            for (var y = 0; y < height; y++)
+            {
+                var srcY = flip ? 2 * height - 1 - 2 * y : 2 * y;
+                for (var x = 0; x < width; x++)
+                {
+                    var pixel = src[srcY * 2 * width + 2 * x];
+                    var index = y * dstWidth + x;
+                    expected[index] = (pixel.r / 255f - 0.485f) / 0.229f;
+                    expected[planeSize + index] = (pixel.g / 255f - 0.456f) / 0.224f;
+                    expected[2 * planeSize + index] = (pixel.b / 255f - 0.406f) / 0.225f;
+                }
+            }
+
+            CollectionAssert.AreEqual(expected, dst);
+        }
+
+        [Test]
         public void TryMapToDepth_CenterRoundtripsAndBorderRefused()
         {
             var map = DepthSampler.ComputeMap(640, 480, 518, 14);
