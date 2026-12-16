@@ -1,3 +1,4 @@
+using System.Reflection;
 using MediaPipeUnityDots.Runtime.Ecs;
 using MediaPipeUnityDots.Sample.HandTracking.Scripts;
 using NUnit.Framework;
@@ -165,6 +166,47 @@ namespace MediaPipeUnityDots.Tests.EditMode
             Assert.AreEqual(defaults.Weight, _weightSlider.value, 1e-5f);
             Assert.AreEqual(defaults.DepthGain, _gainSlider.value, 1e-5f);
             Assert.AreEqual(defaults.MaxOffset, _maxOffsetSlider.value, 1e-5f);
+        }
+
+        [Test]
+        public void Status_TracksSampleExpiryRebindingAndWorldReplacement()
+        {
+            _panel.BindToRoot(_root);
+            Assert.AreEqual("상태: 비활성", _statusLabel.text);
+            _toggle.value = true;
+            Assert.AreEqual("상태: 대기 중", _statusLabel.text);
+
+            var manager = _world.EntityManager;
+            var sample = manager.CreateEntity(typeof(DepthSampleStatus));
+            manager.SetComponentData(sample, new DepthSampleStatus { IsValid = true, CaptureId = 7 });
+            _weightSlider.value = 0.3f;
+            Assert.AreEqual("상태: 유효 capture #7", _statusLabel.text);
+
+            _panel.UnbindEvents();
+            _statusLabel.text = "";
+            _root.Add(_panelElement);
+            _panel.BindToRoot(_root);
+            Assert.AreEqual("상태: 유효 capture #7", _statusLabel.text);
+
+            manager.SetComponentData(sample, new DepthSampleStatus { CaptureId = 7 });
+            _weightSlider.value = 0.4f;
+            Assert.AreEqual("상태: 대상 없음", _statusLabel.text);
+            manager.SetComponentData(sample, default(DepthSampleStatus));
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(DepthSettingsPanel).GetField("_statusRefreshTimer", flags).SetValue(_panel, 0.5f);
+            typeof(DepthSettingsPanel).GetMethod("LateUpdate", flags).Invoke(_panel, null);
+            Assert.AreEqual("상태: 대기 중", _statusLabel.text);
+
+            _world.Dispose();
+            _world = new World("Replacement");
+            World.DefaultGameObjectInjectionWorld = _world;
+            manager = _world.EntityManager;
+            sample = manager.CreateEntity(typeof(DepthSampleStatus));
+            manager.SetComponentData(sample, new DepthSampleStatus { IsValid = true, CaptureId = 8 });
+            _weightSlider.value = 0.6f;
+            Assert.AreEqual("상태: 유효 capture #8", _statusLabel.text);
+            _toggle.value = false;
+            Assert.AreEqual("상태: 비활성", _statusLabel.text);
         }
 
         private DepthSettings ReadSettings()
