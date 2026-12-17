@@ -209,12 +209,13 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 em.SetComponentData(source, new OneEuroFilterSettings { RenderMode = 1 });
                 const long stamp = 1000000000000L;
                 var raw = new HandTrackingStatus { IsValid = true, CaptureTimestampUs = stamp + delta };
+                raw.HandednessList.Add(0);
                 em.SetComponentData(source, raw);
                 var sample = DepthSamplingSingletonUtil.GetOrCreateSingleton(em);
                 var ring = new CaptureSnapshotRing();
                 var xy = new float[CaptureSnapshotRing.HandLandmarks * 2];
                 System.Array.Fill(xy, 0.5f);
-                ring.UpsertHand(1, 0, 640, 480, 1, new[] { 0 }, xy);
+                ring.UpsertHand(1, 0, 640, 480, 1, new[] { 1 }, xy);
                 var type = typeof(DepthFrameProvider);
                 type.GetField("_ring", Private).SetValue(provider, ring);
                 type.GetField("_lastWebcamEpoch", Private).SetValue(provider, 0L);
@@ -240,12 +241,19 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 em.SetComponentData(point, new LandmarkDepthCorrection
                 {
                     Initialized = 1,
-                    Identity = -1,
+                    Identity = 1,
                     LastDepthTimestampUs = stamp - 1
                 });
                 SetAge(age);
                 Publish();
                 Assert.AreEqual(age <= 200000, em.GetComponentData<DepthSampleStatus>(sample).IsValid);
+                if (age <= 200000)
+                {
+                    Assert.AreEqual(1, em.GetBuffer<HandDepthSampleElement>(sample, true)[0].Handedness);
+                }
+
+                raw.HandednessList[0] = 1;
+                em.SetComponentData(source, raw);
                 if (renderAge != 0)
                 {
                     SetAge(renderAge);
@@ -273,6 +281,121 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 raw.CaptureEpoch = 0;
                 em.SetComponentData(source, raw);
                 Render(false);
+                Publish();
+                Assert.IsFalse(em.GetComponentData<DepthSampleStatus>(sample).IsValid);
+            });
+        }
+
+        [TestCase(1, false)]
+        [TestCase(1, true)]
+        [TestCase(2, false)]
+        public void PublishSample_PreservesWritersObservedBeforeTrackingOwnershipChanged(int poseCount, bool reacquire)
+        {
+            WithProvider((provider, camera, em, _) =>
+            {
+                camera.RecordCapture(640, 480, false);
+                const long stamp = 1000000000000L;
+                SetCaptureClock(camera, stamp);
+                var hands = em.CreateEntity(typeof(HandTrackingStatus), typeof(LandmarkElement), typeof(TrackingWriterOwnership));
+                var poses = em.CreateEntity(typeof(PoseTrackingStatus), typeof(PoseLandmarkElement), typeof(TrackingWriterOwnership));
+                Assert.IsTrue(TrackingWriterOwnershipUtil.TryAcquire(em, hands, 11));
+                Assert.IsTrue(TrackingWriterOwnershipUtil.TryAcquire(em, poses, 12));
+                var handGeneration = em.GetComponentData<TrackingWriterOwnership>(hands).Generation;
+                var poseGeneration = em.GetComponentData<TrackingWriterOwnership>(poses).Generation;
+                var raw = new HandTrackingStatus { CaptureId = 1, HandCount = 1, IsValid = true };
+                raw.HandednessList.Add(1);
+                em.SetComponentData(hands, raw);
+                em.SetComponentData(poses, new PoseTrackingStatus { CaptureId = 1, PoseCount = poseCount, IsValid = true });
+                for (var i = 0; i < CaptureSnapshotRing.HandLandmarks; i++)
+                {
+                    em.GetBuffer<LandmarkElement>(hands).Add(new LandmarkElement { X = 0.5f, Y = 0.5f });
+                }
+                for (var i = 0; i < poseCount * CaptureSnapshotRing.PoseLandmarks; i++)
+                {
+                    em.GetBuffer<PoseLandmarkElement>(poses).Add(new PoseLandmarkElement
+                    {
+                        PoseIndex = i / CaptureSnapshotRing.PoseLandmarks,
+                        X = 0.5f,
+                        Y = 0.5f
+                    });
+                }
+
+                var type = typeof(DepthFrameProvider);
+                type.GetField("_ring", Private).SetValue(provider, new CaptureSnapshotRing());
+                type.GetMethod("ObserveSnapshots", Private).Invoke(provider, new object[] { em });
+                TrackingWriterOwnershipUtil.Release(em, hands, 11);
+                TrackingWriterOwnershipUtil.Release(em, poses, 12);
+                Assert.IsTrue(TrackingWriterOwnershipUtil.TryAcquire(em, hands, reacquire ? 11UL : 21UL));
+                Assert.IsTrue(TrackingWriterOwnershipUtil.TryAcquire(em, poses, reacquire ? 12UL : 22UL));
+                em.SetComponentData(poses, new PoseTrackingStatus { CaptureId = 2, PoseCount = 1, IsValid = true });
+                var completed = new DepthInferenceService.CompletedMap
+                {
+                    CaptureId = 1,
+                    CaptureTimestampUs = stamp,
+                    Width = 2,
+                    Height = 2,
+                    Values = new[] { 1f, 1f, 1f, 1f }
+                };
+                type.GetMethod("PublishSample", Private).Invoke(provider, new object[] { em, completed, DepthSettings.Default });
+                var sample = DepthSamplingSingletonUtil.GetOrCreateSingleton(em);
+                var status = em.GetComponentData<DepthSampleStatus>(sample);
+                Assert.AreEqual(1, status.HandValidMask);
+                Assert.AreEqual(poseCount, status.PoseCount);
+                Assert.AreEqual(poseCount == 1 ? 1 : 0, status.PoseValid);
+                Assert.AreEqual(status.PoseValid, em.GetBuffer<PoseDepthSampleElement>(sample, true).Length);
+                Assert.AreEqual(handGeneration, status.HandGeneration);
+                Assert.AreEqual(poseGeneration, status.PoseGeneration);
+                Assert.AreNotEqual(em.GetComponentData<TrackingWriterOwnership>(hands).Generation, status.HandGeneration);
+                Assert.AreNotEqual(em.GetComponentData<TrackingWriterOwnership>(poses).Generation, status.PoseGeneration);
+                Assert.AreEqual(11UL, status.HandWriter);
+                Assert.AreEqual(12UL, status.PoseWriter);
+                Assert.AreEqual(EntityId.ToULong(provider.GetEntityId()), status.DepthWriter);
+            });
+        }
+
+        [Test]
+        public void DepthProvider_ReactivationStartsNewOwnershipAndRejectsPendingOldResult()
+        {
+            WithProvider((provider, camera, em, _) =>
+            {
+                const long stamp = 1000000000000L;
+                SetCaptureClock(camera, stamp);
+                var type = typeof(DepthFrameProvider);
+                var sample = DepthSamplingSingletonUtil.GetOrCreateSingleton(em);
+                var completed = new DepthInferenceService.CompletedMap
+                {
+                    CaptureId = 1,
+                    CaptureTimestampUs = stamp,
+                    Width = 2,
+                    Height = 2,
+                    Values = new[] { 1f, 1f, 1f, 1f }
+                };
+                var ring = new CaptureSnapshotRing();
+                var xy = new float[2 * CaptureSnapshotRing.PoseLandmarks];
+                System.Array.Fill(xy, 0.5f);
+                ring.UpsertPose(1, 0, 640, 480, 1, xy);
+                void Publish()
+                {
+                    type.GetField("_ring", Private).SetValue(provider, ring);
+                    type.GetMethod("PublishSample", Private).Invoke(provider, new object[] { em, completed, DepthSettings.Default });
+                }
+
+                Publish();
+                var original = em.GetComponentData<DepthSampleStatus>(sample);
+                Assert.IsTrue(original.IsValid);
+                var previous = em.GetComponentData<TrackingWriterOwnership>(sample);
+                type.GetMethod("OnDisable", Private).Invoke(provider, null);
+                Assert.Zero(em.GetComponentData<TrackingWriterOwnership>(sample).Owner);
+                type.GetMethod("InitializeResources", Private).Invoke(provider, null);
+                Publish();
+                var current = em.GetComponentData<DepthSampleStatus>(sample);
+                Assert.IsTrue(current.IsValid);
+                Assert.AreEqual(original.DepthWriter, current.DepthWriter);
+                Assert.AreNotEqual(original.DepthGeneration, current.DepthGeneration);
+
+                type.GetField("_submittedWriter", Private).SetValue(provider, previous);
+                type.GetField("_lastSubmittedCaptureId", Private).SetValue(provider, 1L);
+                em.SetComponentData(sample, default(DepthSampleStatus));
                 Publish();
                 Assert.IsFalse(em.GetComponentData<DepthSampleStatus>(sample).IsValid);
             });

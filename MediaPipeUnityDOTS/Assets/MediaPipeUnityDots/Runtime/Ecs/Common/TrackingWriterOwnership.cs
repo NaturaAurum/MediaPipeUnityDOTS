@@ -8,6 +8,9 @@ namespace MediaPipeUnityDots.Runtime.Ecs
     public struct TrackingWriterOwnership : IComponentData
     {
         public ulong Owner;
+        public ulong Generation;
+
+        internal bool Matches(ulong owner, ulong generation) => Owner == owner && Generation == generation;
     }
 
     /// <summary>
@@ -16,6 +19,13 @@ namespace MediaPipeUnityDots.Runtime.Ecs
     public static class TrackingWriterOwnershipUtil
     {
         public const ulong Unowned = 0;
+
+        internal static TrackingWriterOwnership Read(EntityManager manager, Entity entity)
+        {
+            return entity != Entity.Null && manager.HasComponent<TrackingWriterOwnership>(entity)
+                ? manager.GetComponentData<TrackingWriterOwnership>(entity)
+                : default;
+        }
 
         public static void EnsureExists(EntityManager entityManager, Entity entity)
         {
@@ -34,12 +44,14 @@ namespace MediaPipeUnityDots.Runtime.Ecs
 
             EnsureExists(entityManager, entity);
             var current = entityManager.GetComponentData<TrackingWriterOwnership>(entity);
-            if (current.Owner != Unowned && current.Owner != owner)
+            if (current.Owner != Unowned)
             {
-                return false;
+                return current.Owner == owner;
             }
 
-            entityManager.SetComponentData(entity, new TrackingWriterOwnership { Owner = owner });
+            current.Owner = owner;
+            current.Generation++;
+            entityManager.SetComponentData(entity, current);
             return true;
         }
 
@@ -52,9 +64,11 @@ namespace MediaPipeUnityDots.Runtime.Ecs
 
         public static void Release(EntityManager entityManager, Entity entity, ulong owner)
         {
-            if (IsOwner(entityManager, entity, owner))
+            var current = Read(entityManager, entity);
+            if (owner != Unowned && current.Owner == owner)
             {
-                entityManager.SetComponentData(entity, new TrackingWriterOwnership { Owner = Unowned });
+                current.Owner = Unowned;
+                entityManager.SetComponentData(entity, current);
             }
         }
     }

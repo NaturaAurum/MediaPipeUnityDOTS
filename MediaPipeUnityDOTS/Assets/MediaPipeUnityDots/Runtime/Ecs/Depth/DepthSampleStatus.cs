@@ -11,6 +11,12 @@ namespace MediaPipeUnityDots.Runtime.Ecs
         public long CaptureId;
         public long CaptureTimestampUs;
         public long CaptureEpoch;
+        public ulong HandWriter;
+        public ulong PoseWriter;
+        public ulong DepthWriter;
+        public ulong HandGeneration;
+        public ulong PoseGeneration;
+        public ulong DepthGeneration;
         public int HandCount;
         public int PoseCount;
         public int HandValidMask;

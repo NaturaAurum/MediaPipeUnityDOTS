@@ -9,5 +9,7 @@ namespace MediaPipeUnityDots.Runtime.Ecs
     {
         public float Depth;
         public int HandIndex;
+        // 슬롯은 바뀔 수 있으므로 캡처 당시의 좌우 구분을 함께 게시한다.
+        public int Handedness;
     }
 }

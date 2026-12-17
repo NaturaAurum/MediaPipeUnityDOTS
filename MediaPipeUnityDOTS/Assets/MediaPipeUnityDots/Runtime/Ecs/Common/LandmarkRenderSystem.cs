@@ -26,6 +26,72 @@ namespace MediaPipeUnityDots.Runtime.Ecs
 
         private EntityQuery _changedPoints;
         private RenderSnapshot _snapshot;
+        private long _handEpoch;
+        private FixedList128Bytes<TargetContinuity> _hands;
+        private long _poseEpoch;
+        private TargetContinuity _pose;
+
+        private struct TargetContinuity
+        {
+            public int Identity;
+            public long DetectedFromUs;
+            private bool _observed;
+
+            public void Observe(int identity, long timestampUs, bool present)
+            {
+                // 최초 관측은 기존 샘플도 허용한다. 소실 후에는 재검출 시각부터만 허용한다.
+                if (_observed && identity >= 0 && Identity != identity)
+                {
+                    DetectedFromUs = timestampUs;
+                }
+
+                Identity = identity;
+                _observed |= present;
+            }
+        }
+
+        private void ObservePose(in PoseTrackingStatus raw, in FilteredLandmarkStatus filtered)
+        {
+            if (raw.IsValid && raw.CaptureEpoch != _poseEpoch)
+            {
+                _poseEpoch = raw.CaptureEpoch;
+                _pose = default;
+            }
+
+            var present = raw.IsValid && raw.PoseCount > 0;
+            var single = present && raw.PoseCount == 1 && filtered.IsValid != 0 && filtered.Count == PoseLandmarks;
+            _pose.Observe(single ? 0 : -1, raw.CaptureTimestampUs, present);
+        }
+
+        private void ObserveHands(in HandTrackingStatus raw, in FilteredLandmarkStatus filtered)
+        {
+            if (raw.IsValid && raw.CaptureEpoch != _handEpoch)
+            {
+                _handEpoch = raw.CaptureEpoch;
+                _hands.Clear();
+            }
+
+            var count = raw.IsValid && filtered.IsValid != 0
+                ? math.min(raw.HandednessList.Length, filtered.Count / HandLandmarks) : 0;
+            for (var slot = 0; slot < math.max(count, _hands.Length); slot++)
+            {
+                var identity = slot < count ? raw.HandednessList[slot] : -1;
+                for (var other = 0; other < raw.HandednessList.Length && identity >= 0; other++)
+                {
+                    if (other != slot && raw.HandednessList[other] == identity)
+                    {
+                        identity = -1;
+                    }
+                }
+
+                if (slot == _hands.Length)
+                {
+                    _hands.Add(default);
+                }
+
+                _hands.ElementAt(slot).Observe(identity, raw.CaptureTimestampUs, slot < count);
+            }
+        }
 
         // 게시자가 같은 버퍼를 다시 써도 내용이 같으면 포인트 쿼리를 열지 않는다.
         // 패딩 없는 값과 버퍼 길이를 순서대로 비교하고 변경된 구간만 보관한다.
@@ -140,6 +206,8 @@ namespace MediaPipeUnityDots.Runtime.Ecs
             var hasRawPose = SystemAPI.HasSingleton<PoseTrackingStatus>();
             var handStatus = hasRawHand ? SystemAPI.GetSingleton<HandTrackingStatus>() : default;
             var poseStatus = hasRawPose ? SystemAPI.GetSingleton<PoseTrackingStatus>() : default;
+            ObserveHands(in handStatus, in handFilteredStatus);
+            ObservePose(in poseStatus, in poseFilteredStatus);
 
             DynamicBuffer<HandDepthSampleElement> handDepthSamples = default;
             DynamicBuffer<PoseDepthSampleElement> poseDepthSamples = default;
@@ -151,7 +219,21 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                 ? SystemAPI.GetSingleton<DepthSettings>()
                 : DepthSettings.Default;
 
+            var handWriter = TrackingWriterOwnershipUtil.Read(state.EntityManager, hasRawHand ? SystemAPI.GetSingletonEntity<HandTrackingStatus>() : Entity.Null);
+            var poseWriter = TrackingWriterOwnershipUtil.Read(state.EntityManager, hasRawPose ? SystemAPI.GetSingletonEntity<PoseTrackingStatus>() : Entity.Null);
+            var depthWriter = TrackingWriterOwnershipUtil.Read(state.EntityManager, hasDepth ? SystemAPI.GetSingletonEntity<DepthSampleStatus>() : Entity.Null);
+            var observed = _snapshot.Bytes.Length != 0;
             _snapshot.Begin();
+            var depthChanged = _snapshot.Changed(depthWriter);
+            var handChanged = _snapshot.Changed(handWriter) | depthChanged;
+            var poseChanged = _snapshot.Changed(poseWriter) | depthChanged;
+            var stampChanged = _snapshot.Changed(depthStatus.CaptureTimestampUs) | _snapshot.Changed(depthStatus.CaptureEpoch);
+            var idChanged = _snapshot.Changed(depthStatus.CaptureId);
+            var handMatches = handWriter.Matches(depthStatus.HandWriter, depthStatus.HandGeneration);
+            var poseMatches = poseWriter.Matches(depthStatus.PoseWriter, depthStatus.PoseGeneration);
+            var depthMatches = depthWriter.Matches(depthStatus.DepthWriter, depthStatus.DepthGeneration);
+            var canCorrect = renderMode != 0 && hasDepth && depthStatus.IsValid
+                && depthSettings.Enabled != 0 && depthSettings.Weight != 0f;
             var changed = _snapshot.Changed(mapping) | _snapshot.Changed(renderMode)
                 | _snapshot.TrackerChanged(handFilteredStatus, handLandmarks)
                 | _snapshot.TrackerChanged(faceFilteredStatus, faceLandmarks)
@@ -160,12 +242,13 @@ namespace MediaPipeUnityDots.Runtime.Ecs
             {
                 changed |= _snapshot.Changed(handStatus.IsValid) | _snapshot.Changed(poseStatus.IsValid)
                     | _snapshot.BufferChanged(handWorld) | _snapshot.BufferChanged(poseWorld);
-                var canCorrect = hasDepth && depthStatus.IsValid && depthSettings.Enabled != 0 && depthSettings.Weight != 0f;
                 changed |= _snapshot.Changed(canCorrect);
                 if (canCorrect)
                 {
-                    changed |= _snapshot.Changed(depthSettings) | _snapshot.Changed(depthStatus.CaptureTimestampUs)
-                        | _snapshot.Changed(depthStatus.CaptureEpoch) | _snapshot.Changed(depthStatus.HandValidMask)
+                    changed |= handChanged | poseChanged | stampChanged | idChanged
+                        | _snapshot.Changed(handMatches) | _snapshot.Changed(poseMatches) | _snapshot.Changed(depthMatches)
+                        | _snapshot.Changed(depthSettings) | _snapshot.Changed(depthStatus.HandValidMask)
+                        | _snapshot.Changed(poseStatus.PoseCount) | _snapshot.Changed(depthStatus.PoseCount)
                         | _snapshot.Changed(depthStatus.PoseValid) | _snapshot.Changed(handStatus.HandednessList)
                         | _snapshot.Changed(handStatus.CaptureTimestampUs) | _snapshot.Changed(handStatus.CaptureEpoch)
                         | _snapshot.Changed(poseStatus.CaptureTimestampUs) | _snapshot.Changed(poseStatus.CaptureEpoch)
@@ -178,6 +261,11 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                 return;
             }
 
+            // CaptureSnapshotRing은 최대 두 손을 게시한다. 한쪽 깊이가 무효여도 분류는 모호하다.
+            var duplicateSample = hasDepth && handDepthSamples.Length == 2
+                && handDepthSamples[0].Handedness == handDepthSamples[1].Handedness;
+            var canCorrectPose = poseMatches && _pose.Identity == 0 && depthStatus.PoseCount == 1
+                && depthStatus.PoseValid != 0 && depthStatus.CaptureTimestampUs >= _pose.DetectedFromUs;
             var handDepths = new FixedList128Bytes<float3>();
             if (renderMode != 0 && hasHand && handFilteredStatus.IsValid != 0
                 && mapping.IsValid != 0 && hasRawHand && handStatus.IsValid)
@@ -329,32 +417,45 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                     }
                 }
 
-                if (valid && useDepth != 0 && renderMode != 0)
+                var isHand = tracker == LandmarkTracker.Hand;
+                var rawStamp = isHand ? handStatus.CaptureTimestampUs : poseStatus.CaptureTimestampUs;
+                var rawEpoch = isHand ? handStatus.CaptureEpoch : poseStatus.CaptureEpoch;
+                var identity = isHand && target >= 0 && target < _hands.Length ? _hands[target].Identity : -1;
+                ref var current = ref correctionState.ValueRW;
+                if (observed && ((isHand ? handChanged : poseChanged) || (idChanged && !stampChanged)))
                 {
-                    if (tracker == LandmarkTracker.Hand && hasDepth && depthStatus.IsValid
-                        && target < handDepthSamples.Length && handDepthSamples[target].HandIndex == target
-                        && (depthStatus.HandValidMask & (1 << target)) != 0
-                        && depthStatus.CaptureEpoch == handStatus.CaptureEpoch
-                        && DepthSampleGate.IsAligned(handStatus.CaptureTimestampUs, depthStatus.CaptureTimestampUs, depthSettings.MaxAlignmentDeltaUs))
+                    current = default;
+                }
+
+                if (valid && useDepth != 0 && canCorrect && depthMatches && depthStatus.CaptureEpoch == rawEpoch
+                    && (isHand
+                        ? handMatches && target < handDepthSamples.Length && handDepthSamples[target].HandIndex == target
+                            && !duplicateSample && identity >= 0 && handDepthSamples[target].Handedness == identity
+                            && depthStatus.CaptureTimestampUs >= _hands[target].DetectedFromUs
+                            && (depthStatus.HandValidMask & (1 << target)) != 0
+                        : canCorrectPose && target == 0 && poseDepthSamples.Length == 1 && poseDepthSamples[0].PoseIndex == 0))
+                {
+                    var representative = isHand ? handDepthSamples[target].Depth : poseDepthSamples[target].Depth;
+                    if (math.isfinite(representative) && DepthSampleGate.IsAligned(rawStamp, depthStatus.CaptureTimestampUs, depthSettings.MaxAlignmentDeltaUs))
                     {
-                        var identity = target < handStatus.HandednessList.Length ? handStatus.HandednessList[target] : -1;
-                        LandmarkRender.UpdateDepthCorrection(ref correctionState.ValueRW, true, handDepthSamples[target].Depth, depthStatus.CaptureTimestampUs, depthStatus.CaptureEpoch, identity, depthSettings, out correction, out useCorrection);
+                        LandmarkRender.UpdateDepthCorrection(ref current, true, representative, depthStatus.CaptureTimestampUs,
+                            depthStatus.CaptureEpoch, isHand ? identity : 0, depthSettings, out correction, out useCorrection);
                     }
-                    else if (tracker == LandmarkTracker.Pose && hasDepth && depthStatus.IsValid && depthStatus.PoseValid != 0
-                        && target < poseDepthSamples.Length && poseDepthSamples[target].PoseIndex == target
-                        && depthStatus.CaptureEpoch == poseStatus.CaptureEpoch
-                        && DepthSampleGate.IsAligned(poseStatus.CaptureTimestampUs, depthStatus.CaptureTimestampUs, depthSettings.MaxAlignmentDeltaUs))
+                    else if (math.isfinite(representative) && current.Initialized != 0 && depthWriter.Owner != 0
+                        && (isHand ? handWriter.Owner != 0 && current.Identity == identity : poseWriter.Owner != 0)
+                        && current.DepthEpoch == rawEpoch && current.LastDepthTimestampUs == depthStatus.CaptureTimestampUs)
                     {
-                        LandmarkRender.UpdateDepthCorrection(ref correctionState.ValueRW, true, poseDepthSamples[target].Depth, depthStatus.CaptureTimestampUs, depthStatus.CaptureEpoch, 0, depthSettings, out correction, out useCorrection);
+                        // 같은 샘플의 정렬만 어긋났다. 복귀해도 새 샘플 전까지 오프셋은 0이다.
+                        current.Filtered = 0f;
                     }
                     else
                     {
-                        correctionState.ValueRW.Initialized = 0;
+                        current = default;
                     }
                 }
                 else
                 {
-                    correctionState.ValueRW.Initialized = 0;
+                    current = default;
                 }
 
                 if (valid)
