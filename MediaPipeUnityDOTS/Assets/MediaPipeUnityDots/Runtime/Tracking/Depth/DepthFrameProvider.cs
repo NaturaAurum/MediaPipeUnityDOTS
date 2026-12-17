@@ -43,6 +43,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private readonly float[] _poseXY = new float[CaptureSnapshotRing.PoseLandmarks * 2];
         private readonly float[] _sampleScratch = new float[CaptureSnapshotRing.PoseLandmarks];
         private long _lastSubmittedCaptureId;
+        private TrackingWriterOwnership _submittedWriter;
         private long _lastWebcamEpoch = -1;
         private long _submitCount;
         private long _completedCount;
@@ -112,6 +113,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             var captureId = _webcamSource.LatestCaptureId;
             if (captureId != 0 && captureId != _lastSubmittedCaptureId && !_service.IsBusy)
             {
+                _submittedWriter = TrackingWriterOwnershipUtil.Read(entityManager, _singletonEntity);
                 SubmitCapture(captureId);
             }
 
@@ -266,7 +268,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                         }
                     }
 
-                    _ring.UpsertHand(status.CaptureId, epoch, srcWidth, srcHeight, handCount, _handedness, _handXY);
+                    _ring.UpsertHand(status.CaptureId, epoch, srcWidth, srcHeight, handCount, _handedness, _handXY,
+                        TrackingWriterOwnershipUtil.Read(entityManager, entity));
                 }
             }
 
@@ -277,12 +280,12 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 if (status.CaptureId != 0 && status.CaptureEpoch == epoch)
                 {
                     var buffer = entityManager.GetBuffer<PoseLandmarkElement>(entity);
-                    var poseCount = status.PoseCount > 0 ? 1 : 0;
+                    var poseCount = status.PoseCount;
                     for (var i = 0; i < CaptureSnapshotRing.PoseLandmarks; i++)
                     {
                         var x = -1f;
                         var y = -1f;
-                        if (poseCount > 0 && i < buffer.Length && buffer[i].PoseIndex == 0)
+                        if (poseCount == 1 && i < buffer.Length && buffer[i].PoseIndex == 0)
                         {
                             x = buffer[i].X;
                             y = buffer[i].Y;
@@ -292,7 +295,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                         _poseXY[i * 2 + 1] = y;
                     }
 
-                    _ring.UpsertPose(status.CaptureId, epoch, srcWidth, srcHeight, poseCount, _poseXY);
+                    _ring.UpsertPose(status.CaptureId, epoch, srcWidth, srcHeight, poseCount, _poseXY,
+                        TrackingWriterOwnershipUtil.Read(entityManager, entity));
                 }
             }
         }
@@ -318,6 +322,15 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 return;
             }
 
+            // 추론 중 소유 기간이 끝났다면 같은 인스턴스가 재획득해도 이전 결과를 게시하지 않는다.
+            if (completed.CaptureId == _lastSubmittedCaptureId
+                && !TrackingWriterOwnershipUtil.Read(entityManager, _singletonEntity)
+                    .Matches(_submittedWriter.Owner, _submittedWriter.Generation))
+            {
+                _droppedCount++;
+                return;
+            }
+
             if (!EnsureOwnership(entityManager))
             {
                 _droppedCount++;
@@ -336,7 +349,12 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             {
                 var representative = 0f;
                 var valid = SampleTarget(completed, snapshot.HandXY, h * CaptureSnapshotRing.HandLandmarks, CaptureSnapshotRing.HandLandmarks, MinValidHandLandmarks, snapshot.SrcWidth, snapshot.SrcHeight, in map, out representative);
-                handBuffer[h] = new HandDepthSampleElement { Depth = representative, HandIndex = h };
+                handBuffer[h] = new HandDepthSampleElement
+                {
+                    Depth = representative,
+                    HandIndex = h,
+                    Handedness = snapshot.Handedness[h],
+                };
                 if (valid)
                 {
                     handMask |= 1 << h;
@@ -345,20 +363,19 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             var poseValid = 0;
             var poseBuffer = entityManager.GetBuffer<PoseDepthSampleElement>(_singletonEntity);
-            if (poseBuffer.Length != snapshot.PoseCount)
+            // 복수 포즈에서 슬롯 0의 인물은 고정되지 않는다. 인원수만 게시한다.
+            var singlePose = snapshot.PoseCount == 1;
+            var poseSamples = singlePose ? 1 : 0;
+            if (poseBuffer.Length != poseSamples)
             {
-                poseBuffer.ResizeUninitialized(snapshot.PoseCount);
+                poseBuffer.ResizeUninitialized(poseSamples);
             }
 
-            for (var p = 0; p < snapshot.PoseCount; p++)
+            if (singlePose)
             {
-                var representative = 0f;
-                var valid = SampleTarget(completed, snapshot.PoseXY, 0, CaptureSnapshotRing.PoseLandmarks, MinValidPoseLandmarks, snapshot.SrcWidth, snapshot.SrcHeight, in map, out representative);
-                poseBuffer[p] = new PoseDepthSampleElement { Depth = representative, PoseIndex = p };
-                if (valid)
-                {
-                    poseValid = 1;
-                }
+                var valid = SampleTarget(completed, snapshot.PoseXY, 0, CaptureSnapshotRing.PoseLandmarks, MinValidPoseLandmarks, snapshot.SrcWidth, snapshot.SrcHeight, in map, out var representative);
+                poseBuffer[0] = new PoseDepthSampleElement { Depth = representative, PoseIndex = 0 };
+                poseValid = valid ? 1 : 0;
             }
 
             // 버퍼를 채우는 동안 경계를 넘으면 이전 상태로 새 버퍼를 읽지 못하게 한다.
@@ -375,6 +392,12 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 CaptureId = completed.CaptureId,
                 CaptureTimestampUs = completed.CaptureTimestampUs,
                 CaptureEpoch = completed.CaptureEpoch,
+                HandWriter = snapshot.HandWriter.Owner,
+                PoseWriter = snapshot.PoseWriter.Owner,
+                DepthWriter = OwnerRaw(),
+                HandGeneration = snapshot.HandWriter.Generation,
+                PoseGeneration = snapshot.PoseWriter.Generation,
+                DepthGeneration = entityManager.GetComponentData<TrackingWriterOwnership>(_singletonEntity).Generation,
                 HandCount = snapshot.HandCount,
                 PoseCount = snapshot.PoseCount,
                 HandValidMask = handMask,

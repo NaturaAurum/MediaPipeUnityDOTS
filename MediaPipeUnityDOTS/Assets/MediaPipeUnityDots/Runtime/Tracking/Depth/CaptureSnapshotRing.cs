@@ -1,4 +1,5 @@
 using System;
+using MediaPipeUnityDots.Runtime.Ecs;
 
 namespace MediaPipeUnityDots.Runtime.Tracking
 {
@@ -20,6 +21,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             public long CaptureEpoch;
             public int SrcWidth;
             public int SrcHeight;
+            internal TrackingWriterOwnership HandWriter;
+            internal TrackingWriterOwnership PoseWriter;
             public int HandCount;
             public int[] Handedness;
             public float[] HandXY;
@@ -66,6 +69,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             slot.CaptureEpoch = captureEpoch;
             slot.SrcWidth = srcWidth;
             slot.SrcHeight = srcHeight;
+            slot.HandWriter = default;
+            slot.PoseWriter = default;
             slot.HandCount = Math.Max(0, Math.Min(handCount, MaxHands));
             Array.Clear(slot.Handedness, 0, slot.Handedness.Length);
             Array.Clear(slot.HandXY, 0, slot.HandXY.Length);
@@ -86,6 +91,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         }
 
         public void UpsertHand(long captureId, long captureEpoch, int srcWidth, int srcHeight, int handCount, int[] handedness, float[] handXY)
+            => UpsertHand(captureId, captureEpoch, srcWidth, srcHeight, handCount, handedness, handXY, default);
+
+        internal void UpsertHand(long captureId, long captureEpoch, int srcWidth, int srcHeight, int handCount, int[] handedness, float[] handXY, TrackingWriterOwnership writer)
         {
             if (captureId == 0)
             {
@@ -94,6 +102,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             var slotIndex = FindOrAllocate(captureId, captureEpoch, srcWidth, srcHeight);
             var slot = _slots[slotIndex];
+            slot.HandWriter = writer;
             slot.HandCount = Math.Max(0, Math.Min(handCount, MaxHands));
             Array.Clear(slot.Handedness, 0, slot.Handedness.Length);
             Array.Clear(slot.HandXY, 0, slot.HandXY.Length);
@@ -107,6 +116,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         }
 
         public void UpsertPose(long captureId, long captureEpoch, int srcWidth, int srcHeight, int poseCount, float[] poseXY)
+            => UpsertPose(captureId, captureEpoch, srcWidth, srcHeight, poseCount, poseXY, default);
+
+        internal void UpsertPose(long captureId, long captureEpoch, int srcWidth, int srcHeight, int poseCount, float[] poseXY, TrackingWriterOwnership writer)
         {
             if (captureId == 0)
             {
@@ -115,6 +127,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             var slotIndex = FindOrAllocate(captureId, captureEpoch, srcWidth, srcHeight);
             var slot = _slots[slotIndex];
+            slot.PoseWriter = writer;
             slot.PoseCount = Math.Max(0, poseCount);
             Array.Clear(slot.PoseXY, 0, slot.PoseXY.Length);
             if (poseXY != null)
