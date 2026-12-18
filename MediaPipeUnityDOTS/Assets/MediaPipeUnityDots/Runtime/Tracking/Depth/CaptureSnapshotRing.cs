@@ -21,6 +21,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             public long CaptureEpoch;
             public int SrcWidth;
             public int SrcHeight;
+            internal bool HandObserved;
+            internal bool PoseObserved;
             internal TrackingWriterOwnership HandWriter;
             internal TrackingWriterOwnership PoseWriter;
             public int HandCount;
@@ -32,6 +34,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         private readonly Snapshot[] _slots = new Snapshot[Capacity];
         private int _next;
+        private bool _empty = true;
 
         public CaptureSnapshotRing()
         {
@@ -44,6 +47,22 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     PoseXY = new float[PoseLandmarks * 2],
                 };
             }
+        }
+
+        internal void Clear()
+        {
+            if (_empty)
+            {
+                return;
+            }
+
+            _empty = true;
+            for (var i = 0; i < Capacity; i++)
+            {
+                _slots[i].CaptureId = 0;
+            }
+
+            _next = 0;
         }
 
         public void Add(long captureId, long captureEpoch, int srcWidth, int srcHeight, int handCount, int[] handedness, float[] handXY, int poseCount, float[] poseXY)
@@ -69,6 +88,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             slot.CaptureEpoch = captureEpoch;
             slot.SrcWidth = srcWidth;
             slot.SrcHeight = srcHeight;
+            _empty = false;
+            slot.HandObserved = true;
+            slot.PoseObserved = true;
             slot.HandWriter = default;
             slot.PoseWriter = default;
             slot.HandCount = Math.Max(0, Math.Min(handCount, MaxHands));
@@ -102,6 +124,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             var slotIndex = FindOrAllocate(captureId, captureEpoch, srcWidth, srcHeight);
             var slot = _slots[slotIndex];
+            slot.HandObserved = true;
             slot.HandWriter = writer;
             slot.HandCount = Math.Max(0, Math.Min(handCount, MaxHands));
             Array.Clear(slot.Handedness, 0, slot.Handedness.Length);
@@ -127,6 +150,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             var slotIndex = FindOrAllocate(captureId, captureEpoch, srcWidth, srcHeight);
             var slot = _slots[slotIndex];
+            slot.PoseObserved = true;
             slot.PoseWriter = writer;
             slot.PoseCount = Math.Max(0, poseCount);
             Array.Clear(slot.PoseXY, 0, slot.PoseXY.Length);
@@ -150,6 +174,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             var slotIndex = _next;
             _next = (_next + 1) % Capacity;
+            _empty = false;
             _slots[slotIndex] = new Snapshot
             {
                 CaptureId = captureId,

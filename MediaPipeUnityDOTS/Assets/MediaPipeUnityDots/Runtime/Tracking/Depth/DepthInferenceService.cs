@@ -203,6 +203,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             return true;
         }
 
+        // 게시 대기 중인 출력은 다음 회수에서 덮지 않고 빈 슬롯의 배열을 재사용한다.
+        internal void ReuseOutput(float[] buffer) => _values = buffer;
+
         // 완료 표시 후 데이터 접근 실패(GPU 리드백 레이스) 시 해당 결과만 폐기한다.
         private bool FailReadback(string reason)
         {

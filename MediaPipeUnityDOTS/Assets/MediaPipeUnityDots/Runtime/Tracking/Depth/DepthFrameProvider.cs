@@ -44,6 +44,21 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private readonly float[] _sampleScratch = new float[CaptureSnapshotRing.PoseLandmarks];
         private long _lastSubmittedCaptureId;
         private TrackingWriterOwnership _submittedWriter;
+        private TrackingWriterOwnership _submittedHand;
+        private TrackingWriterOwnership _submittedPose;
+        private long _lastPublishedId;
+        private struct Pending
+        {
+            public DepthInferenceService.CompletedMap Map;
+            public TrackingWriterOwnership Depth;
+            public TrackingWriterOwnership Hand;
+            public TrackingWriterOwnership Pose;
+            public bool HandFailed;
+            public bool PoseFailed;
+        }
+
+        private readonly Pending[] _pending = new Pending[CaptureSnapshotRing.Capacity];
+        private int _pendingCount;
         private long _lastWebcamEpoch = -1;
         private long _submitCount;
         private long _completedCount;
@@ -88,6 +103,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             var settings = ReadSettings(entityManager);
             if (settings.Enabled == 0)
             {
+                ResetMatches();
                 DiscardPendingCapture();
                 ClearPublishedSampleIfOwned(entityManager);
                 return;
@@ -101,6 +117,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             var webcamEpoch = _webcamSource.CaptureEpoch;
             if (_lastWebcamEpoch != webcamEpoch)
             {
+                ResetMatches();
                 _service.Invalidate();
                 ClearPublishedSampleIfOwned(entityManager);
                 _lastSubmittedCaptureId = 0;
@@ -110,10 +127,13 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             _ring ??= new CaptureSnapshotRing();
             ObserveSnapshots(entityManager);
             ExpirePublishedSample(entityManager, settings);
+            RetryPending(entityManager, settings);
             var captureId = _webcamSource.LatestCaptureId;
-            if (captureId != 0 && captureId != _lastSubmittedCaptureId && !_service.IsBusy)
+            if (captureId != 0 && captureId != _lastSubmittedCaptureId && !_service.IsBusy && EnsureOwnership(entityManager))
             {
                 _submittedWriter = TrackingWriterOwnershipUtil.Read(entityManager, _singletonEntity);
+                _submittedHand = ReadWriter(entityManager, _handQuery);
+                _submittedPose = ReadWriter(entityManager, _poseQuery);
                 SubmitCapture(captureId);
             }
 
@@ -124,10 +144,45 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             else if (_service.TryTakeCompleted(out var completed))
             {
                 _completedCount++;
-                PublishSample(entityManager, completed, settings);
+                _service.ReuseOutput(PublishSample(entityManager, completed, settings));
                 if (MpudLog.Enabled && _logIntervalFrames > 0 && _completedCount % _logIntervalFrames == 0)
                 {
                     MpudLog.Log($"[MPUD] Depth #{_completedCount} | latency={completed.LatencyMs:F1}ms dropped={_droppedCount} expired={_expiredCount} rbFails={_service.ReadbackFailures}");
+                }
+            }
+        }
+
+        private static TrackingWriterOwnership ReadWriter(EntityManager manager, EntityQuery query)
+            => query.CalculateEntityCount() == 1
+                ? TrackingWriterOwnershipUtil.Read(manager, query.GetSingletonEntity())
+                : default;
+
+        private void ResetMatches()
+        {
+            _pendingCount = 0;
+            _lastPublishedId = 0;
+            _ring?.Clear();
+        }
+
+        private void RemovePending(int index)
+        {
+            var free = _pending[index];
+            _pendingCount--;
+            Array.Copy(_pending, index + 1, _pending, index, _pendingCount - index);
+            _pending[_pendingCount] = free;
+        }
+
+        private void RetryPending(EntityManager entityManager, DepthSettings settings)
+        {
+            for (var i = 0; i < _pendingCount;)
+            {
+                if (TryFinish(entityManager, ref _pending[i], settings))
+                {
+                    RemovePending(i);
+                }
+                else
+                {
+                    i++;
                 }
             }
         }
@@ -198,6 +253,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         private void DisposeResources()
         {
+            _ring = null;
+            ResetMatches();
+            Array.Clear(_pending, 0, _pending.Length);
             if (_service != null)
             {
                 _service.Dispose();
@@ -301,44 +359,141 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        private void PublishSample(EntityManager entityManager, DepthInferenceService.CompletedMap completed, DepthSettings settings)
+        // 다음 회수에서 덮어도 되는 배열만 추론 서비스에 돌려준다.
+        private float[] PublishSample(EntityManager entityManager, DepthInferenceService.CompletedMap completed, DepthSettings settings)
         {
-            if (completed.CaptureEpoch != _webcamSource.CaptureEpoch)
+            var pending = new Pending
+            {
+                Map = completed,
+                Depth = _submittedWriter,
+                Hand = _submittedHand,
+                Pose = _submittedPose,
+            };
+            if (TryFinish(entityManager, ref pending, settings))
+            {
+                return completed.Values;
+            }
+
+            for (var i = 0; i < _pendingCount; i++)
+            {
+                if (_pending[i].Map.CaptureId == completed.CaptureId)
+                {
+                    return completed.Values;
+                }
+            }
+
+            if (_pendingCount == _pending.Length)
+            {
+                RemovePending(0);
+                _droppedCount++;
+            }
+
+            var buffer = _pending[_pendingCount].Map.Values;
+            _pending[_pendingCount++] = pending;
+            return buffer;
+        }
+
+        // 최초 검출 때 처음 소유권을 얻는 스트림은 허용하되 재획득은 구별한다.
+        private static bool SameWriter(TrackingWriterOwnership submitted, TrackingWriterOwnership observed)
+            => observed.Matches(submitted.Owner, submitted.Generation)
+                || (submitted.Owner == 0 && observed.Owner != 0 && observed.Generation == submitted.Generation + 1);
+
+        private static bool CanArrive(EntityManager manager, EntityQuery query, TrackingWriterOwnership submitted)
+            => query.CalculateEntityCount() == 1
+                && SameWriter(submitted, TrackingWriterOwnershipUtil.Read(manager, query.GetSingletonEntity()));
+
+        private bool TryFinish(EntityManager entityManager, ref Pending pending, DepthSettings settings)
+        {
+            var completed = pending.Map;
+            if (completed.CaptureEpoch != _webcamSource.CaptureEpoch || completed.CaptureId <= _lastPublishedId
+                || !TrackingWriterOwnershipUtil.Read(entityManager, _singletonEntity)
+                    .Matches(pending.Depth.Owner, pending.Depth.Generation))
             {
                 _droppedCount++;
-                return;
+                return true;
             }
 
             if (!DepthSampleGate.IsFresh(_webcamSource.CaptureClockUs, completed.CaptureTimestampUs, settings.MaxSampleAgeUs))
             {
                 _expiredCount++;
-                return;
+                return true;
             }
 
             if (!_ring.TryGet(completed.CaptureId, completed.CaptureEpoch, out var snapshot))
             {
-                _droppedCount++;
-                MpudLog.Warning($"[MPUD] Depth result for capture {completed.CaptureId} has no landmark snapshot, dropped.");
-                return;
+                return false;
             }
 
-            // 추론 중 소유 기간이 끝났다면 같은 인스턴스가 재획득해도 이전 결과를 게시하지 않는다.
-            if (completed.CaptureId == _lastSubmittedCaptureId
-                && !TrackingWriterOwnershipUtil.Read(entityManager, _singletonEntity)
-                    .Matches(_submittedWriter.Owner, _submittedWriter.Generation))
+            if (!SameWriter(pending.Hand, snapshot.HandWriter))
             {
+                snapshot.HandCount = 0;
+            }
+
+            if (!SameWriter(pending.Pose, snapshot.PoseWriter))
+            {
+                snapshot.PoseCount = 0;
+            }
+
+            // 같은 캡처에서 이미 실패한 스트림은 반대쪽을 기다리는 동안 다시 샘플링하지 않는다.
+            // 렌더러와 동일하게 깊이 유효점 수와 무관하게 두 슬롯의 분류부터 확인한다.
+            var duplicateHands = snapshot.HandCount == 2 && snapshot.Handedness[0] == snapshot.Handedness[1];
+            var sampleHands = snapshot.HandCount > 0 && !duplicateHands && !pending.HandFailed;
+            var samplePose = snapshot.PoseCount == 1 && !pending.PoseFailed;
+            var handMask = 0;
+            Span<float> depths = stackalloc float[CaptureSnapshotRing.MaxHands];
+            depths.Clear();
+            var poseDepth = 0f;
+            var poseValid = 0;
+            if (sampleHands || samplePose)
+            {
+                var map = DepthSampler.ComputeMap(snapshot.SrcWidth, snapshot.SrcHeight, TargetMaxPixels, PatchMultiple);
+                if (sampleHands)
+                {
+                    for (var h = 0; h < snapshot.HandCount; h++)
+                    {
+                        if (SampleTarget(completed, snapshot.HandXY, h * CaptureSnapshotRing.HandLandmarks, CaptureSnapshotRing.HandLandmarks,
+                            MinValidHandLandmarks, snapshot.SrcWidth, snapshot.SrcHeight, in map, out depths[h]))
+                        {
+                            handMask |= 1 << h;
+                        }
+                    }
+
+                    pending.HandFailed = handMask == 0;
+                }
+
+                if (samplePose)
+                {
+                    poseValid = SampleTarget(completed, snapshot.PoseXY, 0, CaptureSnapshotRing.PoseLandmarks,
+                        MinValidPoseLandmarks, snapshot.SrcWidth, snapshot.SrcHeight, in map, out poseDepth) ? 1 : 0;
+                    pending.PoseFailed = poseValid == 0;
+                }
+            }
+
+            if (handMask == 0 && poseValid == 0)
+            {
+                if ((!snapshot.HandObserved && CanArrive(entityManager, _handQuery, pending.Hand))
+                    || (!snapshot.PoseObserved && CanArrive(entityManager, _poseQuery, pending.Pose)))
+                {
+                    return false;
+                }
+
                 _droppedCount++;
-                return;
+                return true;
             }
 
             if (!EnsureOwnership(entityManager))
             {
                 _droppedCount++;
-                return;
+                return true;
             }
 
-            var map = DepthSampler.ComputeMap(snapshot.SrcWidth, snapshot.SrcHeight, TargetMaxPixels, PatchMultiple);
-            var handMask = 0;
+            // 게시가 확정되기 전에는 소비자가 읽는 이전 버퍼를 건드리지 않는다.
+            if (!DepthSampleGate.IsFresh(_webcamSource.CaptureClockUs, completed.CaptureTimestampUs, settings.MaxSampleAgeUs))
+            {
+                _expiredCount++;
+                return true;
+            }
+
             var handBuffer = entityManager.GetBuffer<HandDepthSampleElement>(_singletonEntity);
             if (handBuffer.Length != snapshot.HandCount)
             {
@@ -347,48 +502,37 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             for (var h = 0; h < snapshot.HandCount; h++)
             {
-                var representative = 0f;
-                var valid = SampleTarget(completed, snapshot.HandXY, h * CaptureSnapshotRing.HandLandmarks, CaptureSnapshotRing.HandLandmarks, MinValidHandLandmarks, snapshot.SrcWidth, snapshot.SrcHeight, in map, out representative);
                 handBuffer[h] = new HandDepthSampleElement
                 {
-                    Depth = representative,
+                    Depth = depths[h],
                     HandIndex = h,
                     Handedness = snapshot.Handedness[h],
                 };
-                if (valid)
-                {
-                    handMask |= 1 << h;
-                }
             }
 
-            var poseValid = 0;
             var poseBuffer = entityManager.GetBuffer<PoseDepthSampleElement>(_singletonEntity);
             // 복수 포즈에서 슬롯 0의 인물은 고정되지 않는다. 인원수만 게시한다.
-            var singlePose = snapshot.PoseCount == 1;
-            var poseSamples = singlePose ? 1 : 0;
+            var poseSamples = snapshot.PoseCount == 1 ? 1 : 0;
             if (poseBuffer.Length != poseSamples)
             {
                 poseBuffer.ResizeUninitialized(poseSamples);
             }
 
-            if (singlePose)
+            if (poseSamples != 0)
             {
-                var valid = SampleTarget(completed, snapshot.PoseXY, 0, CaptureSnapshotRing.PoseLandmarks, MinValidPoseLandmarks, snapshot.SrcWidth, snapshot.SrcHeight, in map, out var representative);
-                poseBuffer[0] = new PoseDepthSampleElement { Depth = representative, PoseIndex = 0 };
-                poseValid = valid ? 1 : 0;
+                poseBuffer[0] = new PoseDepthSampleElement { Depth = poseDepth, PoseIndex = 0 };
             }
 
-            // 버퍼를 채우는 동안 경계를 넘으면 이전 상태로 새 버퍼를 읽지 못하게 한다.
             if (!DepthSampleGate.IsFresh(_webcamSource.CaptureClockUs, completed.CaptureTimestampUs, settings.MaxSampleAgeUs))
             {
                 ClearPublishedSampleIfOwned(entityManager);
                 _expiredCount++;
-                return;
+                return true;
             }
 
             entityManager.SetComponentData(_singletonEntity, new DepthSampleStatus
             {
-                IsValid = handMask != 0 || poseValid != 0,
+                IsValid = true,
                 CaptureId = completed.CaptureId,
                 CaptureTimestampUs = completed.CaptureTimestampUs,
                 CaptureEpoch = completed.CaptureEpoch,
@@ -404,6 +548,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 PoseValid = poseValid,
             });
             _publishedCaptureTimestampUs = completed.CaptureTimestampUs;
+            _lastPublishedId = completed.CaptureId;
+            return true;
         }
 
         private bool SampleTarget(DepthInferenceService.CompletedMap completed, float[] xy, int offset, int count, int minValid, int srcWidth, int srcHeight, in DepthInputMap map, out float representative)
@@ -517,6 +663,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             if (defaultWorld is not { IsCreated: true })
             {
                 WriteResetStateIfPossible();
+                ResetMatches();
                 _ecsWorld = null;
                 _singletonEntity = Entity.Null;
                 DisposeQueries();
@@ -528,7 +675,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             if (_ecsWorld == null || _ecsWorld != defaultWorld || !_ecsWorld.IsCreated)
             {
                 WriteResetStateIfPossible();
-                _ring = null;
+                ResetMatches();
                 _ecsWorld = defaultWorld;
                 _singletonEntity = Entity.Null;
                 DisposeQueries();
@@ -541,7 +688,16 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             EnsureQueries(entityManager);
             if (_singletonEntity == Entity.Null || !entityManager.Exists(_singletonEntity))
             {
+                if (_singletonEntity != Entity.Null)
+                {
+                    ResetMatches();
+                    _service?.Invalidate();
+                }
+
                 _singletonEntity = DepthSamplingSingletonUtil.GetOrCreateSingleton(entityManager);
+                _submittedWriter = TrackingWriterOwnershipUtil.Read(entityManager, _singletonEntity);
+                _submittedHand = default;
+                _submittedPose = default;
                 _hasLoggedOwnershipConflict = false;
             }
 
