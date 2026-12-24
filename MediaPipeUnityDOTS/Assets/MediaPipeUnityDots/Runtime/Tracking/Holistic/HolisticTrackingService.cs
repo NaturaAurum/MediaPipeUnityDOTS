@@ -16,6 +16,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private readonly MonotonicTimestampGenerator _timestampGenerator;
         private readonly SubmitStampMap _stampMap = new();
         private readonly SubmitGate _submitGate = new();
+        private readonly SubmitGate _alternateInput = new();
+        private bool _useAlternate;
         private readonly TrackerWorker<MpudHolisticResult> _worker;
         private bool _disposed;
         private TrackingResultStatus _latestStatus;
@@ -28,20 +30,18 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             string modelPath,
             float minDetectionConfidence = 0.5f,
             float minPresenceConfidence = 0.5f)
+            : this(new HolisticWorkerBody(modelPath, minDetectionConfidence, minPresenceConfidence))
         {
-            if (string.IsNullOrWhiteSpace(modelPath))
-            {
-                throw new ArgumentException("modelPath must not be null or empty.", nameof(modelPath));
-            }
+        }
 
+        internal HolisticTrackingService(ITrackerWorkerBody<MpudHolisticResult> body)
+        {
             Debug.Assert(
                 Marshal.SizeOf<MpudHolisticResult>() == MpudHolisticResult.ExpectedSize,
                 "MpudHolisticResult ABI mismatch with native bridge.");
             _snapshot = new HolisticTrackingSnapshot();
             _timestampGenerator = new MonotonicTimestampGenerator();
-            _worker = new TrackerWorker<MpudHolisticResult>(
-                "HolisticTracker",
-                new HolisticWorkerBody(modelPath, minDetectionConfidence, minPresenceConfidence));
+            _worker = new TrackerWorker<MpudHolisticResult>("HolisticTracker", body, bufferNext: true);
             _latestStatus = TrackingResultStatus.Waiting;
             _latestMetadata = TrackingResultMetadata.Empty(_latestStatus);
         }
@@ -73,7 +73,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         public long LatestCaptureEpoch => _snapshot.CaptureEpoch;
 
         /// <summary>
-        /// 새 캡처를 제출한다. 준비·유휴 상태이고 새로운 CaptureStamp일 때만 접수한다.
+        /// 추론은 직렬로 실행하고 새 캡처 한 건까지 미리 접수한다.
         /// 호출자 픽셀은 워커 소유 슬롯에 복사한다.
         /// </summary>
         public bool TrySubmit(Color32[] pixels, int width, int height, bool flipVertically, CaptureStamp stamp)
@@ -117,13 +117,15 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 return false;
             }
 
-            _submitGate.CopyInput(pixels, width, height, flipVertically);
+            // 직전 입력은 아직 네이티브에서 읽을 수 있다. 수락한 순서대로 두 버퍼를 교대한다.
+            var slot = _useAlternate ? _alternateInput : _submitGate;
+            slot.CopyInput(pixels, width, height, flipVertically);
             var submitTimestampUs = _timestampGenerator.NextTimestampUs();
             _lastSubmittedTimestampUs = submitTimestampUs;
             var item = new TrackerWorkItem
             {
                 Stamp = stamp,
-                Pixels = _submitGate.Input,
+                Pixels = slot.Input,
                 Width = width,
                 Height = height,
                 SubmitTimestampUs = submitTimestampUs,
@@ -135,6 +137,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 return false;
             }
 
+            _useAlternate = !_useAlternate;
             _stampMap.Register(submitTimestampUs, stamp);
             return true;
         }
@@ -288,6 +291,11 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             public HolisticWorkerBody(string modelPath, float minDetectionConfidence, float minPresenceConfidence)
             {
+                if (string.IsNullOrWhiteSpace(modelPath))
+                {
+                    throw new ArgumentException("modelPath must not be null or empty.", nameof(modelPath));
+                }
+
                 _modelPath = modelPath;
                 _minDetectionConfidence = minDetectionConfidence;
                 _minPresenceConfidence = minPresenceConfidence;

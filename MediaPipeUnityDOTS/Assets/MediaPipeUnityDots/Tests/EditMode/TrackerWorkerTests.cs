@@ -231,6 +231,65 @@ namespace MediaPipeUnityDots.Tests.EditMode
         }
 
         [Test]
+        public void BufferedReset_DropsActiveAndPendingBeforeReopening()
+        {
+            var body = new FakeBody();
+            using var worker = new TrackerWorker<FakeResult>("buffered", body, bufferNext: true);
+            body.InvokeRelease.Reset();
+            body.ResetRelease.Reset();
+            try
+            {
+                Assert.IsTrue(worker.TrySubmit(Item(1)));
+                Assert.IsTrue(body.InvokeEntered.Wait(WaitTimeoutMs));
+                Assert.IsTrue(worker.TrySubmit(Item(2)));
+                worker.RequestReset();
+                body.InvokeRelease.Set();
+                Assert.IsTrue(body.ResetEntered.Wait(WaitTimeoutMs));
+                Assert.IsFalse(worker.TrySubmit(Item(3)));
+                Assert.IsFalse(worker.TryTake(out _));
+            }
+            finally
+            {
+                body.InvokeRelease.Set();
+                body.ResetRelease.Set();
+            }
+
+            Assert.IsTrue(WaitFor(() => worker.IsAccepting));
+            Assert.IsTrue(worker.TrySubmit(Item(3)));
+            TrackerWorker<FakeResult>.Completion result = default;
+            Assert.IsTrue(WaitFor(() => worker.TryTake(out result)));
+            Assert.AreEqual(3, result.Result.Value);
+            Assert.AreEqual(1, result.Generation);
+            Assert.AreEqual(-1, IndexOf(body.Calls, "invoke:2"));
+            Assert.AreEqual(1, body.MaxConcurrent);
+        }
+
+        [Test]
+        public void BufferedFault_ReportsErrorWithoutInvokingQueuedInput()
+        {
+            var body = new FakeBody { Ok = false, Error = "fault" };
+            using var worker = new TrackerWorker<FakeResult>("buffered", body, bufferNext: true);
+            body.InvokeRelease.Reset();
+            try
+            {
+                Assert.IsTrue(worker.TrySubmit(Item(1)));
+                Assert.IsTrue(body.InvokeEntered.Wait(WaitTimeoutMs));
+                Assert.IsTrue(worker.TrySubmit(Item(2)));
+            }
+            finally
+            {
+                body.InvokeRelease.Set();
+            }
+
+            TrackerWorker<FakeResult>.Completion result = default;
+            Assert.IsTrue(WaitFor(() => worker.TryTake(out result)));
+            Assert.AreEqual("fault", result.Error);
+            Assert.IsFalse(worker.IsAccepting);
+            worker.Dispose();
+            Assert.AreEqual(-1, IndexOf(body.Calls, "invoke:2"));
+        }
+
+        [Test]
         public void SecondSubmitWhileBusy_Refused()
         {
             var body = new FakeBody();

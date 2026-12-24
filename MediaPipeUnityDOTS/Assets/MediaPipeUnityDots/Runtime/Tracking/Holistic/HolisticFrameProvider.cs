@@ -84,6 +84,26 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             {
                 return;
             }
+
+            // 이전 World에서 실행 중이거나 미리 접수한 결과를 새 싱글턴에 쓰지 않는다.
+            var world = World.DefaultGameObjectInjectionWorld;
+            if (_ecsWorld != world || _ecsWorld is { IsCreated: false })
+            {
+                if (_ecsWorld != null)
+                {
+                    WriteResetStatesIfPossible();
+                    _service.ResetTracker();
+                    _lastCopiedTimestamp = 0;
+                }
+
+                TryGetEntityManager(out _);
+            }
+
+            if (_ecsWorld == null)
+            {
+                return;
+            }
+
             var resultStatus = _service.Poll();
             if (resultStatus != TrackingResultStatus.Waiting)
             {

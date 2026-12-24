@@ -59,8 +59,10 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private readonly object _gate = new();
         private bool _hasPending;
         private TrackerWorkItem _pending;
-        private bool _hasCompleted;
-        private Completion _completed;
+        // Mono에서 큰 Holistic 결과를 값 인자로 넘기지 않고 슬롯에 직접 쓴다.
+        private readonly Completion[] _completed;
+        private int _head;
+        private int _count;
         private bool _workerBusy;
         private bool _resetRequested;
         private bool _stopRequested;
@@ -96,8 +98,14 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
 
         public TrackerWorker(string name, ITrackerWorkerBody<TCompletion> body, int createTimeoutMs = 10000)
+            : this(name, body, false, createTimeoutMs)
+        {
+        }
+
+        internal TrackerWorker(string name, ITrackerWorkerBody<TCompletion> body, bool bufferNext, int createTimeoutMs = 10000)
         {
             _body = body ?? throw new ArgumentNullException(nameof(body));
+            _completed = new Completion[bufferNext ? 2 : 1];
             _thread = new Thread(WorkLoop) { IsBackground = true, Name = name };
             _started = true;
             _thread.Start();
@@ -122,14 +130,17 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
+        // 프레임당 한 건만 회수하므로 완료 결과를 비운 뒤에만 다음 입력을 받는다.
+        private bool CanAccept => !_disposed && !_stopRequested && !_faulted && !_resetRequested
+            && _thread.IsAlive && !_hasPending && _count == 0 && (!_workerBusy || _completed.Length > 1);
+
         public bool IsAccepting
         {
             get
             {
                 lock (_gate)
                 {
-                    return !_disposed && !_stopRequested && !_faulted && !_resetRequested
-                        && _thread.IsAlive && !_hasPending && !_workerBusy && !_hasCompleted;
+                    return CanAccept;
                 }
             }
         }
@@ -160,8 +171,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         {
             lock (_gate)
             {
-                if (_disposed || _stopRequested || _faulted || _resetRequested
-                    || !_thread.IsAlive || _hasPending || _workerBusy || _hasCompleted)
+                if (!CanAccept)
                 {
                     return false;
                 }
@@ -178,14 +188,15 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         {
             lock (_gate)
             {
-                if (_disposed || !_hasCompleted)
+                if (_disposed || _count == 0)
                 {
                     completion = default;
                     return false;
                 }
 
-                completion = _completed;
-                _hasCompleted = false;
+                completion = _completed[_head];
+                _head = (_head + 1) % _completed.Length;
+                _count--;
                 return true;
             }
         }
@@ -202,7 +213,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 _generation++;
                 _resetRequested = true;
                 _hasPending = false;
-                _hasCompleted = false;
+                _count = 0;
             }
 
             _signal.Set();
@@ -281,7 +292,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     }
                     else if (_resetRequested)
                     {
-                        _resetRequested = false;
                         _workerBusy = true;
                         item.Generation = _generation;
                         doReset = true;
@@ -315,14 +325,15 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     lock (_gate)
                     {
                         _workerBusy = false;
+                        _resetRequested = item.Generation != _generation;
                         if (resetError != null)
                         {
                             _faulted = true;
                             _faultError = resetError;
                             if (!_stopRequested && item.Generation == _generation)
                             {
-                                _completed = new Completion { Error = resetError, Generation = item.Generation };
-                                _hasCompleted = true;
+                                _completed[_head] = new Completion { Error = resetError, Generation = item.Generation };
+                                _count = 1;
                             }
                         }
                         else
@@ -361,11 +372,12 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     {
                         _faulted = true;
                         _faultError = error;
+                        _hasPending = false;
                     }
 
                     if (!_stopRequested && item.Generation == _generation && (ok || error != null))
                     {
-                        _completed = new Completion
+                        _completed[(_head + _count) % _completed.Length] = new Completion
                         {
                             Ok = ok,
                             Result = result,
@@ -373,7 +385,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                             Stamp = item.Stamp,
                             Generation = item.Generation,
                         };
-                        _hasCompleted = true;
+                        _count++;
                     }
                 }
             }

@@ -355,6 +355,222 @@ namespace MediaPipeUnityDots.Tests.EditMode
             AssertZero(holisticHand);
         }
 
+        private static void WaitForCompleted(HolisticTrackingService service, int expected)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var worker = typeof(HolisticTrackingService).GetField("_worker", flags).GetValue(service);
+            var gate = worker.GetType().GetField("_gate", flags).GetValue(worker);
+            var count = worker.GetType().GetField("_count", flags);
+            Assert.IsTrue(SpinWait.SpinUntil(() =>
+            {
+                lock (gate)
+                    return (int)count.GetValue(worker) == expected;
+            }, WaitTimeoutMs));
+        }
+
+        [Test]
+        public void Holistic_Backlog_ReturnsToPreviousFrameWithoutDroppingCompletedResults()
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var body = new HolisticBody();
+            body.OnInvoke = item =>
+            {
+                if (item.Stamp.CaptureId != 2)
+                    return;
+                entered.Set();
+                release.Wait();
+            };
+            using var service = new HolisticTrackingService(body);
+            var pixels = new Color32[1];
+            bool Submit(int frame) => service.TrySubmit(pixels, 1, 1, false, new CaptureStamp(frame, frame * 33333L, 7));
+
+            void Poll(int expected)
+            {
+                Assert.AreEqual(TrackingResultStatus.Success, service.Poll());
+                Assert.AreEqual(expected, service.LatestCaptureId);
+            }
+
+            Assert.IsTrue(Submit(1));
+            WaitForCompleted(service, 1);
+            Poll(1);
+            try
+            {
+                Assert.IsTrue(Submit(2));
+                Assert.IsTrue(entered.Wait(WaitTimeoutMs));
+                Assert.AreEqual(TrackingResultStatus.Waiting, service.Poll());
+                Assert.IsTrue(Submit(3));
+            }
+            finally
+            {
+                release.Set();
+            }
+
+            WaitForCompleted(service, 2);
+            Poll(2);
+            Assert.IsFalse(Submit(4));
+            Poll(3);
+            for (int frame = 5; frame <= 9; frame++)
+            {
+                Assert.IsTrue(Submit(frame));
+                WaitForCompleted(service, 1);
+                Poll(frame);
+            }
+            Assert.AreEqual(TrackingResultStatus.Waiting, service.Poll());
+        }
+
+        [Test]
+        public void Holistic_CompletionBetweenPollAndSubmit_RejectsOnlyUntilNextPoll()
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var body = new HolisticBody();
+            body.OnInvoke = _ =>
+            {
+                entered.Set();
+                release.Wait();
+            };
+            using var service = new HolisticTrackingService(body);
+            var pixels = new Color32[1];
+            bool Submit(int id) => service.TrySubmit(pixels, 1, 1, false, new CaptureStamp(id, id * 33333L, 7));
+
+            try
+            {
+                Assert.IsTrue(Submit(1));
+                Assert.IsTrue(entered.Wait(WaitTimeoutMs));
+                Assert.AreEqual(TrackingResultStatus.Waiting, service.Poll());
+            }
+            finally
+            {
+                release.Set();
+            }
+
+            WaitForCompleted(service, 1);
+            Assert.IsFalse(Submit(2));
+            Assert.AreEqual(TrackingResultStatus.Success, service.Poll());
+            Assert.AreEqual(1, service.LatestCaptureId);
+            Assert.IsTrue(Submit(3));
+            WaitForCompleted(service, 1);
+            Assert.AreEqual(TrackingResultStatus.Success, service.Poll());
+            Assert.AreEqual(3, service.LatestCaptureId);
+        }
+
+        [Test]
+        public void Holistic_LatePoll_AcceptsNextCaptureAndKeepsPixelsAndResultsInOrder()
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            using var second = new ManualResetEventSlim();
+            var body = new HolisticBody();
+            var observed = new List<byte>();
+            body.OnInvoke = item =>
+            {
+                if (item.Stamp.CaptureId == 110)
+                {
+                    entered.Set();
+                    release.Wait();
+                }
+
+                observed.Add(item.Pixels[0].r);
+                if (item.Stamp.CaptureId == 111)
+                    second.Set();
+            };
+
+            using var service = new HolisticTrackingService(body);
+            var pixels = new Color32[1];
+            bool Submit(byte id)
+            {
+                pixels[0].r = id;
+                return service.TrySubmit(pixels, 1, 1, false, new CaptureStamp(id, id * 1000L, 7));
+            }
+
+            void TakeCapture(int id)
+            {
+                Assert.IsTrue(SpinWait.SpinUntil(() => service.Poll() != TrackingResultStatus.Waiting, WaitTimeoutMs));
+                Assert.AreEqual(TrackingResultStatus.Success, service.LatestStatus);
+                Assert.AreEqual(id, service.LatestCaptureId);
+                Assert.AreEqual(7, service.LatestCaptureEpoch);
+                Assert.AreEqual(id * 1000L, service.LatestCaptureTimestampUs);
+            }
+
+            try
+            {
+                Assert.IsTrue(Submit(110));
+                Assert.IsTrue(entered.Wait(WaitTimeoutMs));
+                Assert.IsFalse(Submit(110));
+                Assert.IsTrue(Submit(111));
+                Assert.IsFalse(Submit(112));
+                Assert.AreEqual(TrackingResultStatus.Waiting, service.Poll());
+            }
+            finally
+            {
+                release.Set();
+            }
+
+            // 메인에서 첫 결과를 회수하지 않아도 직렬 워커가 다음 입력을 처리한다.
+            Assert.IsTrue(second.Wait(WaitTimeoutMs));
+            WaitForCompleted(service, 2);
+            Assert.IsFalse(Submit(112));
+            TakeCapture(110);
+            Assert.IsFalse(Submit(112));
+            TakeCapture(111);
+            Assert.IsTrue(Submit(112));
+            TakeCapture(112);
+            CollectionAssert.AreEqual(new byte[] { 110, 111, 112 }, observed);
+            Assert.AreEqual(TrackingResultStatus.Waiting, service.Poll());
+        }
+
+        [Test]
+        public void Holistic_WorldReplacementDiscardsBothInputsAndDisableClosesService()
+        {
+            using var original = new Unity.Entities.World("Original");
+            using var replacement = new Unity.Entities.World("Replacement");
+            var previous = Unity.Entities.World.DefaultGameObjectInjectionWorld;
+            var owner = new GameObject("Synthetic", typeof(WebcamFrameProvider), typeof(HolisticFrameProvider));
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var body = new HolisticBody();
+            var invoked = new List<long>();
+            body.OnInvoke = item =>
+            {
+                entered.Set();
+                release.Wait();
+                invoked.Add(item.Stamp.CaptureId);
+            };
+            using var service = new HolisticTrackingService(body);
+            try
+            {
+                Assert.IsTrue(owner.TryGetComponent<HolisticFrameProvider>(out var provider));
+                Assert.IsTrue(owner.TryGetComponent<WebcamFrameProvider>(out var camera));
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var type = typeof(HolisticFrameProvider);
+                type.GetField("_service", flags).SetValue(provider, service);
+                type.GetField("_webcamSource", flags).SetValue(provider, camera);
+                type.GetField("_ecsWorld", flags).SetValue(provider, original);
+                var pixels = new Color32[1];
+                bool Submit(long id) => service.TrySubmit(pixels, 1, 1, false, new CaptureStamp(id, id * 1000L, 1));
+                Assert.IsTrue(Submit(1));
+                Assert.IsTrue(entered.Wait(WaitTimeoutMs));
+                Assert.IsTrue(Submit(2));
+                Unity.Entities.World.DefaultGameObjectInjectionWorld = replacement;
+                type.GetMethod("LateUpdate", flags).Invoke(provider, null);
+                Assert.AreEqual(TrackingResultStatus.Reset, service.LatestStatus);
+                release.Set();
+                Assert.IsTrue(SpinWait.SpinUntil(() => Submit(3), WaitTimeoutMs));
+                Assert.IsTrue(SpinWait.SpinUntil(() => service.Poll() != TrackingResultStatus.Waiting, WaitTimeoutMs));
+                Assert.AreEqual(3, service.LatestCaptureId);
+                CollectionAssert.AreEqual(new long[] { 1, 3 }, invoked);
+                type.GetMethod("OnDisable", flags).Invoke(provider, null);
+                Assert.AreEqual(TrackingResultStatus.Disposed, service.Poll());
+            }
+            finally
+            {
+                release.Set();
+                Unity.Entities.World.DefaultGameObjectInjectionWorld = previous;
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
         private static TrackingResultStatus Take(HandTrackingService service)
         {
             var status = TrackingResultStatus.Waiting;
@@ -499,6 +715,23 @@ namespace MediaPipeUnityDots.Tests.EditMode
             WriteFloat(pointer, offset + 8, x + 0.02f);
             WriteFloat(pointer, offset + 12, 1f);
             WriteFloat(pointer, offset + 16, 1f);
+        }
+
+        private sealed class HolisticBody : ITrackerWorkerBody<MpudHolisticResult>
+        {
+            public Action<TrackerWorkItem> OnInvoke;
+
+            public bool Invoke(in TrackerWorkItem item, out MpudHolisticResult completed, out string error)
+            {
+                OnInvoke(item);
+                HolisticResult(item.SubmitTimestampUs, out completed);
+                error = null;
+                return true;
+            }
+
+            public void Create() { }
+            public void ResetBody() { }
+            public void Destroy() { }
         }
 
         private sealed class ScriptedBody<T> : ITrackerWorkerBody<T> where T : unmanaged
