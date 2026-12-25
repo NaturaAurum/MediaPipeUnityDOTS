@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using Stopwatch = System.Diagnostics.Stopwatch;
 using UnityEngine;
 
 namespace MediaPipeUnityDots.Runtime.Tracking
@@ -64,6 +65,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private int _head;
         private int _count;
         private bool _workerBusy;
+        private BufferPressure _pressure;
         private bool _resetRequested;
         private bool _stopRequested;
         private bool _faulted;
@@ -130,9 +132,42 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
+        internal struct BufferPressure
+        {
+            private CaptureStamp _previous;
+            private bool _confirm;
+            public bool Suppressed { get; private set; }
+
+            public void Observe(CaptureStamp stamp, long workUs)
+            {
+                var previous = _previous;
+                _previous = stamp;
+                var captures = stamp.CaptureId - previous.CaptureId;
+                var elapsed = stamp.CaptureTimestampUs - previous.CaptureTimestampUs;
+                if (previous.CaptureId == 0 || previous.CaptureEpoch != stamp.CaptureEpoch || captures <= 0 || elapsed <= 0)
+                {
+                    Suppressed = _confirm = false;
+                    return;
+                }
+
+                // 누락된 캡처도 간격에 반영한다. 30fps에서 30ms와 50ms 사이인 41.7ms에 진입하고
+                // 한 간격(33.3ms) 안에 끝나면 복원한다. 양쪽 모두 두 번 연속 관측해야 전환한다.
+                var intervalUs = elapsed / captures;
+                var change = Suppressed ? workUs <= intervalUs : workUs > intervalUs + intervalUs / 4;
+                if (change && _confirm)
+                {
+                    Suppressed = !Suppressed;
+                    change = false;
+                }
+
+                _confirm = change;
+            }
+        }
+
         // 프레임당 한 건만 회수하므로 완료 결과를 비운 뒤에만 다음 입력을 받는다.
         private bool CanAccept => !_disposed && !_stopRequested && !_faulted && !_resetRequested
-            && _thread.IsAlive && !_hasPending && _count == 0 && (!_workerBusy || _completed.Length > 1);
+            && _thread.IsAlive && !_hasPending && _count == 0
+            && (!_workerBusy || (_completed.Length > 1 && !_pressure.Suppressed));
 
         public bool IsAccepting
         {
@@ -212,6 +247,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
                 _generation++;
                 _resetRequested = true;
+                _pressure = default;
                 _hasPending = false;
                 _count = 0;
             }
@@ -354,6 +390,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 var ok = false;
                 var result = default(TCompletion);
                 string error = null;
+                var start = _completed.Length > 1 ? Stopwatch.GetTimestamp() : 0;
                 try
                 {
                     ok = _body.Invoke(in item, out result, out error);
@@ -364,9 +401,17 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     error = "exception: " + exception.Message;
                 }
 
+                var workUs = _completed.Length > 1
+                    ? (Stopwatch.GetTimestamp() - start) * 1_000_000L / Stopwatch.Frequency
+                    : 0;
                 lock (_gate)
                 {
                     _workerBusy = false;
+                    if (_completed.Length > 1 && item.Generation == _generation)
+                    {
+                        _pressure.Observe(item.Stamp, workUs);
+                    }
+
                     // 검사와 게시를 같은 임계 구역에서 수행해 Reset과의 경쟁을 막는다.
                     if (error != null)
                     {
