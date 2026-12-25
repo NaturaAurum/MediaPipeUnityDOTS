@@ -231,6 +231,116 @@ namespace MediaPipeUnityDots.Tests.EditMode
         }
 
         [Test]
+        public void SustainedOverload_SuppressesBufferingUntilTwoFastResults()
+        {
+            var pressure = new TrackerWorker<FakeResult>.BufferPressure();
+            void Observe(long id, long workUs) => pressure.Observe(new CaptureStamp(id, id * 33333L, 1), workUs);
+
+            Observe(1, 30000);
+            Observe(2, 100000);
+            Observe(3, 100000);
+            Assert.IsTrue(pressure.Suppressed);
+            Observe(6, 100000);
+            Observe(9, 100000);
+            Assert.IsTrue(pressure.Suppressed, "건너뛴 캡처를 긴 캡처 간격으로 오인하면 안 된다.");
+            Observe(12, 30000);
+            Assert.IsTrue(pressure.Suppressed);
+            Observe(13, 30000);
+            Assert.IsFalse(pressure.Suppressed);
+        }
+
+        [Test]
+        public void TransientOverrun_KeepsNextCaptureAvailable()
+        {
+            var pressure = new TrackerWorker<FakeResult>.BufferPressure();
+            pressure.Observe(new CaptureStamp(1, 33333, 1), 30000);
+            pressure.Observe(new CaptureStamp(2, 66666, 1), 50000);
+            Assert.IsFalse(pressure.Suppressed);
+            pressure.Observe(new CaptureStamp(3, 99999, 1), 30000);
+            pressure.Observe(new CaptureStamp(4, 133332, 1), 50000);
+            Assert.IsFalse(pressure.Suppressed);
+        }
+
+        [Test]
+        public void BufferPressure_BoundaryJitterDoesNotToggleAdmission()
+        {
+            var pressure = new TrackerWorker<FakeResult>.BufferPressure();
+            for (var id = 1; id <= 20; id++)
+            {
+                var workUs = id == 10 || id % 2 == 1 ? 42000 : 41000;
+                pressure.Observe(new CaptureStamp(id, id * 33333L, 1), workUs);
+                Assert.AreEqual(id >= 10, pressure.Suppressed, $"capture {id}");
+            }
+
+            pressure.Observe(new CaptureStamp(1, 33333, 2), 50000);
+            Assert.IsFalse(pressure.Suppressed);
+        }
+
+        [Test]
+        public void BufferedOverload_RejectsWhileBusyUntilResetRestoresBuffering()
+        {
+            var body = new FakeBody();
+            using var worker = new TrackerWorker<FakeResult>("buffered", body, bufferNext: true);
+
+            void StartBlocked(int id)
+            {
+                body.InvokeEntered.Reset();
+                body.InvokeRelease.Reset();
+                Assert.IsTrue(worker.TrySubmit(Item(id)));
+                Assert.IsTrue(body.InvokeEntered.Wait(WaitTimeoutMs));
+            }
+
+            void Take(int id)
+            {
+                TrackerWorker<FakeResult>.Completion result = default;
+                Assert.IsTrue(WaitFor(() => worker.TryTake(out result)));
+                Assert.AreEqual(id, result.Result.Value);
+            }
+
+            try
+            {
+                StartBlocked(1);
+                Assert.IsTrue(worker.TrySubmit(Item(2)));
+                body.InvokeRelease.Set();
+                Take(1);
+                Take(2);
+
+                // Item의 캡처 간격은 1ms다. Invoke가 시작된 뒤 최소 10ms씩 붙잡는다.
+                for (var id = 3; id <= 4; id++)
+                {
+                    StartBlocked(id);
+                    Thread.Sleep(10);
+                    body.InvokeRelease.Set();
+                    Take(id);
+                }
+
+                StartBlocked(5);
+                Assert.IsFalse(worker.IsAccepting, "과부하 중에는 미리 접수할 수 없다.");
+                Assert.IsFalse(worker.TrySubmit(Item(6)));
+                body.InvokeRelease.Set();
+                Take(5);
+
+                StartBlocked(7);
+                Assert.AreEqual(-1, IndexOf(body.Calls, "invoke:6"));
+                Assert.IsFalse(worker.IsAccepting);
+                worker.RequestReset();
+                body.InvokeRelease.Set();
+                Assert.IsTrue(WaitFor(() => worker.IsAccepting));
+
+                StartBlocked(8);
+                Assert.IsTrue(worker.IsAccepting, "Reset 후에는 추론 중에도 미리 접수할 수 있다.");
+                Assert.IsTrue(worker.TrySubmit(Item(9)));
+                body.InvokeRelease.Set();
+                Take(8);
+                Take(9);
+            }
+            finally
+            {
+                body.InvokeRelease.Set();
+            }
+        }
+
+        [Test]
         public void BufferedReset_DropsActiveAndPendingBeforeReopening()
         {
             var body = new FakeBody();
