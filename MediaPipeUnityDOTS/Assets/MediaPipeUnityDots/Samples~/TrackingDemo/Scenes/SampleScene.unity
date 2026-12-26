@@ -1167,7 +1167,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   _webcamSource: {fileID: 1941794863}
   _modelAsset: {fileID: 5022602860645237092, guid: 6b7b5ea53b2b74538bb4c5e71a0fac94, type: 3}
-  _useGpu: 0
+  _useGpu: 1
   _logIntervalFrames: 60
 --- !u!1 &1950000121
 GameObject:
