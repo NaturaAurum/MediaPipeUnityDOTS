@@ -57,6 +57,15 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                 return;
             }
 
+            var template = Resources.Load<Material>("MpudLandmarkPoint");
+            if (template == null || template.shader == null ||
+                template.shader.name != "Universal Render Pipeline/Lit" || !template.shader.isSupported)
+            {
+                MpudLog.Error("[MPUD] LandmarkPointSpawner requires Resources/MpudLandmarkPoint and a supported URP Lit shader. Check the URP installation and active pipeline.");
+                enabled = false;
+                return;
+            }
+
             var totalPoints = 0;
             foreach (var config in _trackers)
             {
@@ -75,7 +84,7 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                     continue;
                 }
 
-                var material = new Material(Shader.Find("Universal Render Pipeline/Lit"))
+                var material = new Material(template)
                 {
                     color = ResolveColor(config),
                 };

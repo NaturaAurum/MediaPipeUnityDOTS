@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using MediaPipeUnityDots.Runtime.Ecs;
 using MediaPipeUnityDots.Runtime.Tracking;
 using MediaPipeUnityDots.Sample.HandTracking.Scripts;
@@ -9,6 +10,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
 
 namespace MediaPipeUnityDots.Tests.EditMode
 {
@@ -66,6 +68,76 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 Object.DestroyImmediate(_quad.sharedMaterial);
             }
             EditorSceneManager.ClosePreviewScene(_scene);
+        }
+
+        [Test]
+        public void SampleSceneCreatesUrpMaterialsForBackgroundAndAllTrackers()
+        {
+            Assert.That(_quad.sharedMaterial.shader.name, Is.EqualTo("Universal Render Pipeline/Unlit"));
+            var root = _scene.GetRootGameObjects().Single(go => go.name == "LandmarkPointSpawner");
+            Assert.That(root.TryGetComponent<LandmarkPointSpawner>(out var spawner), Is.True);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(LandmarkPointSpawner).GetMethod("OnEnable", flags).Invoke(spawner, null);
+            var materials = (Material[])typeof(LandmarkPointSpawner).GetField("_materials", flags).GetValue(spawner);
+            Assert.That(materials, Is.Not.Null);
+            try
+            {
+                Assert.That(materials.Select(m => m.shader.name), Is.All.EqualTo("Universal Render Pipeline/Lit"));
+                Assert.That(materials.Select(m => m.color), Is.EqualTo(new[] { Color.green, Color.cyan, new Color(1f, 1f, 0f) }));
+            }
+            finally
+            {
+                foreach (var material in materials)
+                {
+                    Object.DestroyImmediate(material);
+                }
+            }
+        }
+
+        [Test]
+        public void MissingBackgroundShaderDisablesRendererEvenAfterShow()
+        {
+            Object.DestroyImmediate(_quad.sharedMaterial);
+            using var bindings = new SerializedObject(_background);
+            bindings.FindProperty("_backgroundShader").objectReferenceValue = null;
+            bindings.ApplyModifiedPropertiesWithoutUndo();
+
+            LogAssert.Expect(LogType.Error, new Regex("WebcamBackgroundRenderer.*URP Unlit"));
+            InvokeRenderer("OnEnable");
+            Assert.That(_background.enabled, Is.False);
+            Assert.That(_quad.enabled, Is.False);
+            _background.SetVisible(true);
+            Assert.That(_quad.enabled, Is.False);
+        }
+
+        [Test]
+        public void MissingLitShaderDisablesSpawnerBeforeCreatingPointsOrMaterials()
+        {
+            var root = _scene.GetRootGameObjects().Single(go => go.name == "LandmarkPointSpawner");
+            Assert.That(root.TryGetComponent<LandmarkPointSpawner>(out var spawner), Is.True);
+            using var points = _world.EntityManager.CreateEntityQuery(typeof(LandmarkPoint));
+            var template = Resources.Load<Material>("MpudLandmarkPoint");
+            var original = EditorJsonUtility.ToJson(template);
+            var wasDirty = EditorUtility.IsDirty(template);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            try
+            {
+                // 실제 에셋을 이동하지 않고 필수 Lit 참조가 없는 상태를 만든다.
+                template.shader = _quad.sharedMaterial.shader;
+                LogAssert.Expect(LogType.Error, new Regex("LandmarkPointSpawner.*URP Lit"));
+                typeof(LandmarkPointSpawner).GetMethod("OnEnable", flags).Invoke(spawner, null);
+                Assert.That(spawner.enabled, Is.False);
+                Assert.That(points.CalculateEntityCount(), Is.Zero);
+                Assert.That(typeof(LandmarkPointSpawner).GetField("_materials", flags).GetValue(spawner), Is.Null);
+            }
+            finally
+            {
+                EditorJsonUtility.FromJsonOverwrite(original, template);
+                if (!wasDirty)
+                {
+                    EditorUtility.ClearDirty(template);
+                }
+            }
         }
 
         private void InvokeRenderer(string method)
