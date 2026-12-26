@@ -85,6 +85,18 @@
 - 미측정 (인터랙티브 세션에서 수행): GPU 15Hz, MediaPipe 30fps 동시 유지,
   캡처→리드백 지연 p50/p95, 프레임 시간 영향. 측정 로깅은 `DepthFrameProvider`에 내장한다.
 
+### 고정 입력 모델의 CPU 적용 제한 (#79)
+
+Unity 6000.6.9f1·Inference Engine 2.6.1에서는 DA-V2 Small의 실험용 고정 모델을 CPU 경로에 적용하지 않는다.
+macOS Editor와 Player에서 `Resize` 보간 테이블의 `TempJob` 해제까지 각각 10~11프레임과
+7~9프레임이 걸려 허용 수명 4프레임을 넘었다. 배포용 동적 원본(518×392)에서는 경고가 재현되지 않았다.
+같은 크기(420×322)의 동적 모델은 경고가 없고 출력도 고정 모델과 허용 오차 안에서 같지만, CPU 프레임 P95가 Editor에서 약 17→151ms, Player에서 약 23→168ms로 늘어 대안으로 쓰지 않는다.
+
+재현하려면 원본 복사본의 입력을 NCHW `1×3×322×420`으로 고정하고 `Shape`나 상수로 결정되는
+`Reshape`·`Resize`·`Expand`·`Slice`의 형상 인자를 미리 계산해 ONNX initializer로 저장한다.
+`-diag-job-temp-memory-leak-validation`으로 실행해 640×480 영상을 비율 유지·패딩한 뒤
+같은 CPU Worker에 한 건씩 제출하고 매 프레임 완료를 확인한다. 같은 크기의 동적 원본과 비교한다.
+
 ### 작업 상태와 자원 수명
 
 1. Idle일 때 새로운 캡처 프레임만 제출한다. 같은 LatestPixels를 LateUpdate마다 재제출하지 않는다.
