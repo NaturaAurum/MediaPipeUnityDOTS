@@ -15,7 +15,6 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
     {
         // 랜드마크는 이 Quad 평면(+앞 0.05)에 정합 배치한다. UV 크롭식과 함께 매핑을 발행한다.
         private const float BackgroundDistance = 15f;
-        private const string UnlitShaderName = "Universal Render Pipeline/Unlit";
         private const string QuadMeshName = "Quad.fbx";
 
         [SerializeField]
@@ -26,6 +25,8 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
         private MeshFilter _quadFilter;
         [SerializeField]
         private MeshRenderer _quadRenderer;
+        [SerializeField]
+        private Shader _backgroundShader;
 
         private World _cachedWorld;
         private Entity _mappingEntity;
@@ -46,7 +47,7 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             _visible = visible;
             if (_quadRenderer != null)
             {
-                _quadRenderer.enabled = visible;
+                _quadRenderer.enabled = visible && _material != null;
             }
         }
 
@@ -67,8 +68,16 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
                 return;
             }
 
+            if (_backgroundShader == null || !_backgroundShader.isSupported)
+            {
+                MpudLog.Error("[MPUD] WebcamBackgroundRenderer requires a supported URP Unlit shader. Check the scene reference, URP installation and active pipeline.");
+                _quadRenderer.enabled = false;
+                enabled = false;
+                return;
+            }
+
             _quadFilter.sharedMesh = quadMesh;
-            _material = new Material(Shader.Find(UnlitShaderName));
+            _material = new Material(_backgroundShader);
             _quadRenderer.material = _material;
             _quadRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             _quadRenderer.receiveShadows = false;

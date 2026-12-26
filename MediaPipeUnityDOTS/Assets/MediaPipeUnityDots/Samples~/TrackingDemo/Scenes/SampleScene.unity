@@ -823,6 +823,7 @@ MonoBehaviour:
   _camera: {fileID: 330585545}
   _quadFilter: {fileID: 1950000034}
   _quadRenderer: {fileID: 1950000035}
+  _backgroundShader: {fileID: 4800000, guid: 650dd9526735d5b46b79224bc6e94025, type: 3}
 --- !u!33 &1950000034
 MeshFilter:
   m_ObjectHideFlags: 0
