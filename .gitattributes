@@ -10,3 +10,6 @@ BUILD text eol=lf
 *.asset text
 *.meta text
 *.unity text
+
+# 네이티브 바이너리는 줄바꿈 변환 대상이 아니다.
+*.dll binary

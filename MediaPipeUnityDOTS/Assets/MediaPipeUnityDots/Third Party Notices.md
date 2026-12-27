@@ -20,6 +20,18 @@
 
 저작권/라이선스/NOTICE를 바이너리와 함께 유지하세요. Apache/BSD/MIT, MPL, GNU 계열 조건은 서로 다릅니다. 이 번들을 하나의 MIT 전용 바이너리로 재표기하지 마세요. 시스템 프레임워크는 macOS가 제공하며 패키지에 복사하지 않습니다.
 
+### Windows x64 번들
+
+고지 전문은 [THIRD_PARTY_LICENSES.txt](Runtime/Plugins/Windows/x86_64/THIRD_PARTY_LICENSES.txt), 구성 요소별 원문은 [ThirdPartyLicenses](Runtime/Plugins/Windows/x86_64/ThirdPartyLicenses), 해시와 버전은 [native-dependency-manifest.txt](Runtime/Plugins/Windows/x86_64/native-dependency-manifest.txt)에 있습니다.
+
+| 구성 | 이번 번들의 출처 | 조건을 확인할 원문 |
+| --- | --- | --- |
+| `mpud_bridge.dll` | MediaPipe `v1.0.0`과 정적 C/C++ 의존성 | `mediapipe.txt`, `static-*.txt` |
+| `opencv_world4100.dll` | OpenCV `4.10.0` 공식 Windows 배포본, 수정 없음 | Apache-2.0 및 내부 third-party 고지, `opencv.txt` |
+| Intel IPP ICV/IW | 위 OpenCV DLL에 정적으로 포함 | Intel EULA, `opencv-ippicv-EULA.rtf`, `opencv-ippiw-EULA.rtf` |
+
+OpenCV 배포본의 FFmpeg 플러그인과 Visual C++ 런타임은 동봉하지 않습니다. 아래 GNU 런타임 절은 macOS 번들에만 해당합니다.
+
 ### GNU 런타임의 대응 소스와 재배포
 
 이 번들의 GNU 런타임 대응 소스는 다음에서 얻을 수 있습니다.

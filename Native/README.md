@@ -1,6 +1,6 @@
 # Native
 
-네이티브 브리지 **개발/재빌드용** 문서입니다. UPM 소비자는 패키지에 동봉된 dylib를 사용하므로 Homebrew나 Bazel을 설치하지 않습니다.
+네이티브 브리지 **개발/재빌드용** 문서입니다. UPM 소비자는 패키지에 동봉된 dylib/DLL을 사용하므로 Homebrew나 Bazel을 설치하지 않습니다.
 
 ## 빌드 기준
 
@@ -20,7 +20,7 @@ Native/Build/CopyArtifactsToUnity.sh
 
 ## Windows x64 빌드
 
-Windows DLL은 아직 패키지에 동봉하지 않습니다. Windows에서는 아래 순서로 한 번 빌드해야 합니다.
+동봉된 Windows DLL을 다시 만들 때만 필요합니다.
 
 - 필요 도구: Visual Studio 2022 C++ 워크로드, `bazelisk`, Git for Windows, OpenCV 4.10 공식 Windows 배포본(`C:\opencv\build`, 다른 경로는 `OPENCV_ROOT`로 지정)
 - 검증 환경: Windows 11, MSVC 14.44, Bazel 7.4.1, OpenCV 4.10.0. 의존성을 처음 컴파일할 때는 수십 분이 걸릴 수 있습니다.
@@ -33,7 +33,13 @@ Native\Build\CopyArtifactsToUnityWindows.ps1
 
 Git Bash에서는 같은 이름의 `.sh`를 사용합니다. 모델은 Git Bash에서 `Native/Build/DownloadModels.sh`를 실행하거나 Unity의 모델 메뉴로 받습니다. 샘플이 필요하면 `python Tools/ImportSamples.py`를 실행합니다.
 
-결과는 `Runtime/Plugins/Windows/x86_64/`의 `mpud_bridge.dll`과 `opencv_world4100.dll`입니다. DLL과 `.meta`는 모두 Git에서 제외합니다. 브리지는 동적 CRT(`/MD`)를 사용하므로 배포 대상 PC에는 Visual C++ 2015–2022 재배포 패키지가 필요합니다.
+결과는 `Runtime/Plugins/Windows/x86_64/`의 `mpud_bridge.dll`과 `opencv_world4100.dll`입니다. 동봉본을 갱신해 커밋할 때는 빌드 직후 아래 명령으로 라이선스 고지와 해시 기록까지 함께 만듭니다.
+
+```powershell
+python Native\Build\PackageWindowsNative.py
+```
+
+현재 번들은 DLL 2개, 74,163,200바이트입니다. OpenCV 공식 빌드(`opencv_world`)가 64,653,312바이트로 대부분을 차지합니다. 브리지는 동적 CRT(`/MD`)를 사용하므로 배포 대상 PC에는 Visual C++ 2015–2022 재배포 패키지가 필요합니다.
 
 ## 산출물
 
