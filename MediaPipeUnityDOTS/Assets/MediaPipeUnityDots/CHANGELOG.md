@@ -14,7 +14,7 @@
 - Hand/Pose landmark 이름·기본 연결선, Face blendshape 이름 조회.
 - 렌더 독립 기본 One Euro/ECS 필터 버퍼, `ILandmarkFilter`와 명시적 소유권을 가진 managed coordinator.
 - 빈 Git 소비자의 두 선택 샘플 컴파일, 실제 4종 검출 및 격리된 macOS Mono Player 검증 도구.
-- Windows x64 네이티브 브리지(CPU)와 OpenCV 런타임 DLL 동봉, 라이선스 고지와 해시 기록 포함. Visual C++ 재배포 패키지는 별도 설치가 필요합니다.
+- Windows x64 네이티브 브리지(CPU)와 OpenCV 런타임 DLL을 실험적으로 동봉, 라이선스 고지와 해시 기록 포함. 정식 지원 플랫폼은 macOS Apple Silicon입니다. Visual C++ 재배포 패키지는 별도 설치가 필요합니다.
 
 ### 변경
 

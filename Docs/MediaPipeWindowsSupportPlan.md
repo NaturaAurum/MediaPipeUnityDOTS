@@ -1,6 +1,6 @@
 # MediaPipe Windows Editor Support Plan
 
-Status: 완료 (2026-12-27). Windows 11 + Unity 6000.7.1f1 Editor와 Mono Player에서 4종 실제 검출을 확인했다. 현재 빌드 절차는 [Native/README.md](../Native/README.md)가 기준이며, 아래는 착수 전 계획 기록이다. DLL은 패키지에 동봉하며 IL2CPP 검증은 남아 있다.
+Status: 구현 완료, 실험적 제공 (2026-12-28). 정식 지원 플랫폼은 macOS Apple Silicon이며 Windows는 포함하지 않는다. Windows 11 + Unity 6000.7.1f1 Editor와 Mono Player에서 4종 실제 검출을 확인했다. 현재 빌드 절차는 [Native/README.md](../Native/README.md)가 기준이며, 아래는 착수 전 계획 기록이다. DLL은 패키지에 동봉하며 실제 웹캠, 별도 PC, IL2CPP 검증은 남아 있다.
 
 ## Goal
 
