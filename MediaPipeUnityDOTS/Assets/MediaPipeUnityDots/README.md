@@ -1,6 +1,6 @@
 # MediaPipe Unity DOTS
 
-UPM 패키지 `com.natura-aurum.mediapipe-unity-dots`, 버전 `0.1.0`. Unity `6000.7.1f1`(6.7 LTS) Editor와 macOS Player에서 검증했으며, 최소 버전은 `6000.6`입니다. 현재 네이티브 번들은 macOS **26.0 이상 / Apple Silicon arm64 / CPU 추론**용입니다. Windows x64는 저장소에서 DLL을 직접 빌드하면 Editor와 Mono Player에서 동작하지만, 아직 패키지에 동봉하지 않아 Git URL 설치만으로는 사용할 수 없습니다. 모바일·WebGL·Intel Mac·IL2CPP 지원을 표방하지 않습니다.
+UPM 패키지 `com.natura-aurum.mediapipe-unity-dots`, 버전 `0.1.0`. Unity `6000.7.1f1`(6.7 LTS) Editor와 macOS Player에서 검증했으며, 최소 버전은 `6000.6`입니다. 현재 네이티브 번들은 macOS **26.0 이상 / Apple Silicon arm64 / CPU 추론**용입니다. Windows x64(CPU 추론)용 DLL도 동봉하며 Windows 11의 Editor와 Mono Player에서 검증했습니다. Windows에서는 Visual C++ 2015–2022 x64 재배포 패키지가 필요하고, 앱을 배포할 때도 함께 안내해야 합니다. 모바일·WebGL·Intel Mac·IL2CPP 지원을 표방하지 않습니다.
 
 소비자는 네이티브 빌드 없이 설치합니다. Git URL의 `?path=/MediaPipeUnityDOTS/Assets/MediaPipeUnityDots`와 검증된 `#리비전`을 함께 지정하세요. Git LFS는 사용하지 않습니다. 패키지 의존성은 자동 설치되며 Samples는 선택 사항입니다. 공개 릴리스 태그는 아직 발행하지 않았습니다.
 

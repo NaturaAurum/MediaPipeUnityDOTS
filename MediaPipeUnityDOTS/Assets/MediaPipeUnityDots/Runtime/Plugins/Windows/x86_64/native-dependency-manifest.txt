@@ -1,0 +1,77 @@
+MediaPipeUnityDots Windows x64 native bundle
+architecture: x86_64
+bundle-bytes: 74163200
+bundle-files: 2
+runtime-prerequisite: Microsoft Visual C++ 2015-2022 Redistributable x64 (not bundled)
+mediapipe-commit: 6d31f1ebc3284db74d211d62bdc4f0a0c29ea120
+bazel-version: 7.4.1
+opencv-version: 4.10.0
+bundle: mpud_bridge.dll
+source: bridge
+size: 9509888
+sha256: 420e4840e02e77bcba1329c584c4c88c8ee8eabb5380af24c699cfb41c4d2e4c
+bundle: opencv_world4100.dll
+source: opencv official windows build
+size: 64653312
+sha256: e6e31e55b9b377b775782c4b27a80b2460dffe3dbee7898e034d25729dca0198
+build-input-hash: sha256 of LF-normalized source
+build-input: Bridge/BazelOverlay/BUILD sha256=b6e3609076fa99d54919bff4542a0c89f7ecb4e7018985d073d08ae90db66bfe
+build-input: Bridge/Include/mpud_bridge.h sha256=4ac8700f5d37e2eea3fd73a5c17b92ff7e8350cc94bd5c5af9ecc4930abfd2a7
+build-input: Bridge/Include/mpud_face_bridge.h sha256=8cb29a35b97a6c7cb8fd33299fd1c30d74a2f5ee7e621af3975159cdae49fae4
+build-input: Bridge/Include/mpud_holistic_bridge.h sha256=d675332c14f3ff14b3e601b86adca64a34543d002dac848bcbc6b16bada5300a
+build-input: Bridge/Include/mpud_pose_bridge.h sha256=09bd4acbe4d4c3fe73beffa736cbb7a52be6180fa172c585e33f0c4518b87c39
+build-input: Bridge/Src/mpud_bridge.cc sha256=680bd153f64d4b6554c691e62db6640a6b7e0e8179a93967c02bb82cdec5ab5c
+build-input: Bridge/Src/mpud_face_bridge.cc sha256=6a14a9a42ae262a54d835e43ca176027a28f050a8edd117f535d1eaa51b45e37
+build-input: Bridge/Src/mpud_holistic_bridge.cc sha256=359f6f0af755f73edda9e141e41f22e1604c481c1a79aeed5eb743690333ae32
+build-input: Bridge/Src/mpud_pose_bridge.cc sha256=dcc7171da9979ff408884055954ce1a9b5ea5ff24b1897a570d24de2806efdd6
+build-input: Bridge/Src/mpud_smoke_test.cc sha256=986d6262d16b5996ff0449edb946182e34348006c6c8e751ff12c0ecddda859d
+build-input: Build/.bazelrc sha256=a1ddbf05cc01872260baea272aa501278b415f2bb9e20dd5e043c31b063e332d
+build-input: Build/BuildMacosEditor.sh sha256=193ad0ad980ed5b976af058ed8ecf9ee68b1c76415c0d69f8e14abc0537f88e7
+build-input: Build/BuildWindowsEditor.ps1 sha256=2bfc5826969b1d4242b53a324af70b81192716b3d10372c9427f760d7a09ef9a
+build-input: Build/BuildWindowsEditor.sh sha256=2ed2d273658388a0909754cddd8a13b202c05879bc6020876d5e2097e685db76
+build-input: Build/CopyArtifactsToUnity.sh sha256=0d4db0ca69f6d1df5aafe33a2bad06c672b6185f86ebf3f6bfe26f2118eeb58a
+build-input: Build/CopyArtifactsToUnityWindows.ps1 sha256=fbb111df7f90d6754b0fa624012f2b8e9477be5ed7526297da904c7f82db18b9
+build-input: Build/CopyArtifactsToUnityWindows.sh sha256=7b86c7e073f17bceb092c1c80d487207dfb2e52e3b7565a1c707285c3e0f667d
+build-input: Build/DownloadModels.sh sha256=dbbc5f9b4d63b39a5cc165b03bc32655781f8e0ea2e2e46aa1cca030b66d6e60
+build-input: Build/DownloadPrebuiltWindows.ps1 sha256=1dcbb76d15efba2113868d3edd74f129cf28b2a539b9285acd99e754e6b7735c
+build-input: Build/DownloadPrebuiltWindows.sh sha256=21fef0ba060d4aa9a2d318feadcd9eb3efedf65a0287342b8b232960cff516d1
+build-input: Build/HomebrewRecipeLicense.txt sha256=f80329e58613ad669c0e73cb132d8060b9b2c55e339c73848068e4d1567f4627
+build-input: Build/PackageMacosNative.py sha256=923452fd977cec95d9016b0e921d3b3a944633f33cea501dfa4a50b058a93234
+build-input: Build/PackageMacosNative.sh sha256=98f7fdf43fa5f967b365d3b99a04f71631f37d765b7c66e240b6fe4945a80dbd
+build-input: Build/PackageWindowsNative.py sha256=5600dbdf8f504c36dc9d73fd11e8975f12423c113b35a5bf19656de4d8f7c89e
+build-input: Build/Stubs/swift_local_config/BUILD.bazel sha256=767816f433c69065fd37af8905b914bd4aa5f8b86f16f2609ef222fd0f2c8b42
+build-input: Build/Stubs/swift_local_config/REPO.bazel sha256=767816f433c69065fd37af8905b914bd4aa5f8b86f16f2609ef222fd0f2c8b42
+build-input: Build/SyncBridgeIntoWorkspace.ps1 sha256=54f084907a34d8fd0cf896392fb32cf9917eee5ad42e834030e8c4493a853eec
+build-input: Build/SyncBridgeIntoWorkspace.sh sha256=3d9c61568344f77b176e8b8212b01067c4e801bc9675538f88dcb379bbb7a364
+build-input: Patches/mediapipe/macos_arm64_compat.diff sha256=3c7a7555f2d67186448348bb731dd3fc15f500a1c3bbbcbf3a39137617baa890
+build-input: Patches/mediapipe/module_compat.diff sha256=1cd130eb954eca9839354bab0d6e059343bf746526ff0ba770ea2d2171016377
+build-input: Patches/mediapipe/opencv_minimal_macos.diff sha256=d04f4000d03cff343e56ce047cd4435e578b6c7a40c42d0e13547afd163667b6
+build-input: Patches/mediapipe/windows_cc20_compat.diff sha256=85cd9bc126bd254560096be3d6bb81b6ca4f0cd85071865269491de2fe36f689
+build-input: Patches/mediapipe/windows_opencv4_compat.diff sha256=32d2fc671c456676d0d6be01574a6842f59a3d06c38257a554923537cdbfc016
+build-input: Patches/mediapipe/windows_protobuf_compat.diff sha256=1ce64e86b1cbcf925818fc601013f9e9e21121901b9a9937bf3c21cbae36eefc
+license-files:
+  ThirdPartyLicenses/mediapipe.txt
+  ThirdPartyLicenses/opencv-ippicv-EULA.rtf
+  ThirdPartyLicenses/opencv-ippiw-EULA.rtf
+  ThirdPartyLicenses/opencv.txt
+  ThirdPartyLicenses/static-abseil-cpp.txt
+  ThirdPartyLicenses/static-arm-neon-2-x86-sse.txt
+  ThirdPartyLicenses/static-com-github-gflags-gflags.txt
+  ThirdPartyLicenses/static-com-github-glog-glog-windows.txt
+  ThirdPartyLicenses/static-cpuinfo.txt
+  ThirdPartyLicenses/static-eigen-archive.txt
+  ThirdPartyLicenses/static-eigen.txt
+  ThirdPartyLicenses/static-farmhash-archive.txt
+  ThirdPartyLicenses/static-fft2d.txt
+  ThirdPartyLicenses/static-flatbuffers.txt
+  ThirdPartyLicenses/static-fp16.txt
+  ThirdPartyLicenses/static-fxdiv.txt
+  ThirdPartyLicenses/static-gemmlowp.txt
+  ThirdPartyLicenses/static-local-tsl.txt
+  ThirdPartyLicenses/static-local-xla.txt
+  ThirdPartyLicenses/static-org-tensorflow.txt
+  ThirdPartyLicenses/static-protobuf.txt
+  ThirdPartyLicenses/static-pthreadpool.txt
+  ThirdPartyLicenses/static-ruy.txt
+  ThirdPartyLicenses/static-xnnpack.txt
+  ThirdPartyLicenses/static-zlib.txt

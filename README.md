@@ -17,7 +17,7 @@ https://github.com/NaturaAurum/MediaPipeUnityDOTS.git?path=/MediaPipeUnityDOTS/A
 3. [패키지 README와 API 예제](MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/README.md)를 따라 서비스를 생성하고 결과를 읽습니다.
 4. UI가 필요하면 Package Manager의 Samples에서 **Tracking Demo**, 렌더 없는 검증은 **Landmark API**를 선택 Import합니다. 샘플별 추가 설정은 패키지 README에 있습니다.
 
-소비자에게 **Bazel·Homebrew·네이티브 빌드는 필요 없습니다.** macOS 플러그인과 비시스템 dylib 의존성을 패키지에 동봉합니다. 모델·검증 사진은 Git에 동봉하지 않습니다.
+소비자에게 **Bazel·Homebrew·네이티브 빌드는 필요 없습니다.** macOS와 Windows x64 플러그인, 필요한 비시스템 라이브러리를 패키지에 동봉합니다. 모델·검증 사진은 Git에 동봉하지 않습니다.
 
 ## 지원 및 검증 범위
 
@@ -28,7 +28,7 @@ https://github.com/NaturaAurum/MediaPipeUnityDOTS.git?path=/MediaPipeUnityDOTS/A
 | Editor 실행 증거 | macOS `26.5.1`·`27.2`, Apple M4 Pro, Hand·Face·Pose·Holistic 실제 검출 |
 | Player 실행 증거 | 같은 호스트의 macOS Standalone **Mono**, 네트워크·Homebrew 접근 차단 상태의 4종 실제 검출 |
 | 별도 Mac | 아직 검증하지 않음. 같은 호스트의 sandbox 실행으로 대체해 완료 처리하지 않음 |
-| Windows x64 | 저장소에서 [DLL 직접 빌드](Native/README.md#windows-x64-빌드) 필요, 패키지 미동봉. Windows 11에서 Editor와 Mono Player의 4종 실제 검출 확인 |
+| Windows x64 | CPU 추론. DLL 동봉, [Visual C++ 2015–2022 재배포 패키지](https://aka.ms/vs/17/release/vc_redist.x64.exe) 필요. Windows 11에서 Editor와 Mono Player의 4종 실제 검출 확인, 별도 PC는 미검증 |
 | IL2CPP·Intel Mac·그 외 OS | 지원 검증 범위 밖 |
 | Depth | 선택적 Inference Engine 모델 경로. 네이티브 4종과 별도이며 위 Player 검증에 포함하지 않음 |
 
