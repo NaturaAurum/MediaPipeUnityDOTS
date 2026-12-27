@@ -36,7 +36,7 @@
 ### 배포 조건
 
 - 자체 코드 MIT. 전체 native 번들·Unity 의존성·모델·사진은 별도 조건 적용.
-- 현재 native 최소 OS는 동봉 의존성 기준 **macOS 26.0**, CPU/arm64. macOS 26.5.1/M4 Pro에서 Unity 6000.6.2f1 Editor와 Unity 6000.6.0f1 Mono Player 실행을 각각 검증했습니다.
+- 현재 native 최소 OS는 동봉 의존성 기준 **macOS 26.0**, CPU/arm64. macOS 26.5.1/M4 Pro에서 Unity 6000.6.2f1 Editor와 Unity 6000.6.0f1 Mono Player 실행을, macOS 27.2/M4 Pro에서 Unity 6000.7.1f1 Editor와 Mono Player 실행을 각각 검증했습니다.
 - 모델과 검증 사진은 Git에 동봉하지 않습니다.
 - 별도 Mac의 Homebrew/Bazel 미설치 검증 및 릴리스 승인 전에는 정식 태그를 생성하지 않습니다. 같은 호스트의 sandbox 실행과 별도 기기 검증을 구분합니다.
 

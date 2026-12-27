@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using MediaPipeUnityDots.Runtime.Models;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -49,7 +50,7 @@ namespace MediaPipeUnityDots.Sample.LandmarkApi.Editor
         {
             if (!Application.isBatchMode)
                 throw new InvalidOperationException("Player 검증은 별도 소비자 프로젝트에서 batchmode로 실행해야 합니다.");
-            var architecture = PlayerSettings.GetArchitecture(BuildTargetGroup.Standalone);
+            var architecture = PlayerSettings.GetArchitecture(NamedBuildTarget.Standalone);
             var cameraUsage = PlayerSettings.macOS.cameraUsageDescription;
             var targetOSVersion = PlayerSettings.macOS.targetOSVersion;
             string scenePath = null;
@@ -59,7 +60,7 @@ namespace MediaPipeUnityDots.Sample.LandmarkApi.Editor
                 CopyFixtureToStreamingAssets();
                 AssetDatabase.Refresh();
                 scenePath = CreatePlayerScene();
-                PlayerSettings.SetArchitecture(BuildTargetGroup.Standalone, 2);
+                PlayerSettings.SetArchitecture(NamedBuildTarget.Standalone, 2);
                 PlayerSettings.macOS.cameraUsageDescription = "Camera frames are used for MediaPipe landmark tracking.";
                 PlayerSettings.macOS.targetOSVersion = "26.0";
                 var outputPath = ReadString(
@@ -88,7 +89,7 @@ namespace MediaPipeUnityDots.Sample.LandmarkApi.Editor
             }
             finally
             {
-                PlayerSettings.SetArchitecture(BuildTargetGroup.Standalone, architecture);
+                PlayerSettings.SetArchitecture(NamedBuildTarget.Standalone, architecture);
                 PlayerSettings.macOS.cameraUsageDescription = cameraUsage;
                 PlayerSettings.macOS.targetOSVersion = targetOSVersion;
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);

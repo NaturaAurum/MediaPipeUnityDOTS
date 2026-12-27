@@ -23,9 +23,9 @@ https://github.com/NaturaAurum/MediaPipeUnityDOTS.git?path=/MediaPipeUnityDOTS/A
 
 | 항목 | 범위 |
 | --- | --- |
-| Unity 기준 | `6000.6.0f1`에서 검증, package.json 최소 `6000.6` |
+| Unity 기준 | `6000.7.1f1`(6.7 LTS)에서 검증, package.json 최소 `6000.6` |
 | 네이티브 바이너리 | macOS **26.0 이상**, Apple Silicon `arm64`, CPU 추론 |
-| Editor 실행 증거 | macOS `26.5.1`, Apple M4 Pro, Hand·Face·Pose·Holistic 실제 검출 |
+| Editor 실행 증거 | macOS `26.5.1`·`27.2`, Apple M4 Pro, Hand·Face·Pose·Holistic 실제 검출 |
 | Player 실행 증거 | 같은 호스트의 macOS Standalone **Mono**, 네트워크·Homebrew 접근 차단 상태의 4종 실제 검출 |
 | 별도 Mac | 아직 검증하지 않음. 같은 호스트의 sandbox 실행으로 대체해 완료 처리하지 않음 |
 | IL2CPP·Intel Mac·다른 OS | 지원 검증 범위 밖 |
@@ -39,7 +39,7 @@ macOS 최소 버전은 브리지 하나가 아니라 **동봉한 모든 dylib의
 
 ```bash
 python3 Tools/ConsumerSmoke/consumer_smoke.py \
-  --unity /Applications/Unity/Hub/Editor/6000.6.0f1/Unity.app/Contents/MacOS/Unity \
+  --unity /Applications/Unity/Hub/Editor/6000.7.1f1/Unity.app/Contents/MacOS/Unity \
   --git-url 'https://github.com/NaturaAurum/MediaPipeUnityDOTS.git?path=/MediaPipeUnityDOTS/Assets/MediaPipeUnityDots#<revision>' \
   --workdir /tmp/mpud-consumer
 ```
