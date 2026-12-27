@@ -4,7 +4,10 @@ cc_library(
     hdrs = ["mpud_bridge.h", "mpud_face_bridge.h", "mpud_pose_bridge.h", "mpud_holistic_bridge.h"],
     includes = ["."],
     alwayslink = True,
-    copts = ["-fvisibility=hidden"],
+    copts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["-fvisibility=hidden"],
+    }),
     deps = [
         "//mediapipe/tasks/cc/vision/hand_landmarker:hand_landmarker",
         "//mediapipe/tasks/cc/vision/face_landmarker:face_landmarker",
@@ -17,6 +20,14 @@ cc_library(
 
 cc_binary(
     name = "libmpud_bridge.dylib",
+    deps = [":mpud_bridge_lib"],
+    linkshared = True,
+    linkstatic = True,
+    visibility = ["//visibility:public"],
+)
+
+cc_binary(
+    name = "mpud_bridge.dll",
     deps = [":mpud_bridge_lib"],
     linkshared = True,
     linkstatic = True,

@@ -1,0 +1,15 @@
+diff --git a/mediapipe/framework/port/advanced_proto_inc.h b/mediapipe/framework/port/advanced_proto_inc.h
+index e0fce4706..151443e90 100644
+--- a/mediapipe/framework/port/advanced_proto_inc.h
++++ b/mediapipe/framework/port/advanced_proto_inc.h
+@@ -22,7 +22,10 @@
+ #include "google/protobuf/descriptor.pb.h"
+ #include "google/protobuf/descriptor_database.h"
+ #include "google/protobuf/dynamic_message.h"
++#ifndef _MSC_VER
++// protobuf does not link zlib on MSVC, and MediaPipe does not use gzip streams.
+ #include "google/protobuf/io/gzip_stream.h"
++#endif
+ #include "google/protobuf/io/zero_copy_stream_impl.h"
+ #include "google/protobuf/message.h"
+ #include "mediapipe/framework/port.h"

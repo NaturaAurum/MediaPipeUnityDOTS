@@ -28,8 +28,8 @@ typedef struct MpudFaceResult {
 } MpudFaceResult;
 
 // ABI 고정: C# MpudFaceResult와 바이트 일치해야 함. 깨지면 양쪽 static assert가 잡는다.
-_Static_assert(sizeof(MpudFace) == 9776, "MpudFace layout changed");
-_Static_assert(sizeof(MpudFaceResult) == 19568, "MpudFaceResult layout changed");
+static_assert(sizeof(MpudFace) == 9776, "MpudFace layout changed");
+static_assert(sizeof(MpudFaceResult) == 19568, "MpudFaceResult layout changed");
 
 // --- Config ---
 typedef struct MpudFaceTrackerConfig {

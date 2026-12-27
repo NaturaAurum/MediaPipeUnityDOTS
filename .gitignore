@@ -64,3 +64,9 @@ MediaPipeUnityDOTS/Assets/Samples.meta
 # 네이티브 빌드 산출물
 Native/Artifacts/MacosEditor/*.dylib
 Native/Artifacts/MacosEditor/*.build-inputs
+Native/Artifacts/WindowsEditor/*.dll
+Native/Artifacts/WindowsEditor/*.pdb
+Native/Artifacts/WindowsEditor/*.lib
+# Windows 플러그인은 아직 패키지에 동봉하지 않는다. DLL 없이 .meta만 추적하면 Unity가 .meta를 지운다.
+MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/Windows/
+MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/Windows.meta

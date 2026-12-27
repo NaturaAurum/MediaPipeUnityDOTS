@@ -18,6 +18,23 @@ Native/Build/CopyArtifactsToUnity.sh
 
 모델은 컴파일에 필요하지 않습니다. 추론 검증 전에 별도로 `Native/Build/DownloadModels.sh` 또는 Unity의 모델 메뉴를 실행합니다. 다운로드 기준은 패키지의 `EditorTool/ModelManifest.txt` 하나를 공유합니다.
 
+## Windows x64 빌드
+
+Windows DLL은 아직 패키지에 동봉하지 않습니다. Windows에서는 아래 순서로 한 번 빌드해야 합니다.
+
+- 필요 도구: Visual Studio 2022 C++ 워크로드, `bazelisk`, Git for Windows, OpenCV 4.10 공식 Windows 배포본(`C:\opencv\build`, 다른 경로는 `OPENCV_ROOT`로 지정)
+- 검증 환경: Windows 11, MSVC 14.44, Bazel 7.4.1, OpenCV 4.10.0. 의존성을 처음 컴파일할 때는 수십 분이 걸릴 수 있습니다.
+
+```powershell
+git submodule update --init
+Native\Build\BuildWindowsEditor.ps1
+Native\Build\CopyArtifactsToUnityWindows.ps1
+```
+
+Git Bash에서는 같은 이름의 `.sh`를 사용합니다. 모델은 Git Bash에서 `Native/Build/DownloadModels.sh`를 실행하거나 Unity의 모델 메뉴로 받습니다. 샘플이 필요하면 `python Tools/ImportSamples.py`를 실행합니다.
+
+결과는 `Runtime/Plugins/Windows/x86_64/`의 `mpud_bridge.dll`과 `opencv_world4100.dll`입니다. DLL과 `.meta`는 모두 Git에서 제외합니다. 브리지는 동적 CRT(`/MD`)를 사용하므로 배포 대상 PC에는 Visual C++ 2015–2022 재배포 패키지가 필요합니다.
+
 ## 산출물
 
 ```text
@@ -52,9 +69,14 @@ MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/macOS/
 | --- | --- |
 | `macos_arm64_compat.diff` | Apple Silicon Homebrew 경로와 OpenCV include/layout |
 | `module_compat.diff` | Apple toolchain 우선 등록, Bzlmod/Java 호환 |
+| `windows_cc20_compat.diff` | MSVC C++20 문법 호환 (Windows 전용) |
+| `windows_opencv4_compat.diff` | OpenCV 3.4/4.x 라이브러리 이름 자동 탐지 (Windows 전용) |
+| `windows_protobuf_compat.diff` | MSVC에서 쓰지 않는 `gzip_stream.h`(zlib) include 제외 (Windows 전용) |
 | `opencv_minimal_macos.diff` | MediaPipe에서 실제 사용하는 OpenCV core/imgproc/calib3d 및 전이 의존으로 링크 범위 축소 |
 
 `BuildMacosEditor.sh`는 fetch 후 macOS 26 toolchain의 누락된 `LC_UUID`, vendored zlib의 `fdopen` 매크로 충돌, XNNPACK의 `XNN_ENABLE_SRM_SME` 오타를 필요한 경우에만 보정합니다. `.bazelrc`의 `xnn_enable_arm_sme=false`, `xnn_enable_arm_sme2=false`는 Holistic에서 재현된 `SIGILL`을 피하며 XNNPACK CPU delegate와 다른 지원 커널은 유지합니다.
+
+Windows 전용 설정은 `.bazelrc`의 `windows` config에 있습니다. `rules_swift`가 요구하는 `swiftc.exe`는 `Native/Build/Stubs/swift_local_config`의 빈 저장소로 대체하고, protobuf JSON 파일 3개는 C++17로, `fused_batch_norm.cc`는 Eigen 강제 인라인 없이 컴파일합니다. 이름에 `macos`가 들어간 패치는 Windows에서 건너뜁니다.
 
 submodule HEAD는 고정하고 동기화 복사본/패치 적용 결과를 upstream 커밋으로 만들지 않습니다. 기존 작업 디렉터리에 사용자 수정이 있으면 별도 깨끗한 checkout에서 재현하세요.
 

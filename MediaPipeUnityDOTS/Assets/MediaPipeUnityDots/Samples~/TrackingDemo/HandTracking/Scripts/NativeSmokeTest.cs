@@ -12,6 +12,12 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
         {
             Debug.Log("[MPUD Smoke] === Native Bridge Smoke Test ===");
 
+            if (!MpudBridge.IsAvailable)
+            {
+                Debug.LogError($"[MPUD Smoke] Native library not available: {MpudBridge.GetLoadErrorHint()} — GetLastError: {MpudBridge.GetLastError()}");
+                return;
+            }
+
             var err = MpudBridge.GetLastError();
             Debug.Log($"[MPUD Smoke] Initial error state: {err}");
 
@@ -31,7 +37,28 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
                     runningMode = 1,
                 };
 
-                var status = MpudBridge.mpud_create_hand_tracker(ref config, out var tracker);
+                IntPtr tracker = IntPtr.Zero;
+                int status;
+                try
+                {
+                    status = MpudBridge.mpud_create_hand_tracker(ref config, out tracker);
+                }
+                catch (DllNotFoundException exception)
+                {
+                    Debug.LogError($"[MPUD Smoke] DllNotFound: {exception.Message} — {MpudBridge.GetLoadErrorHint()}");
+                    return;
+                }
+                catch (EntryPointNotFoundException exception)
+                {
+                    Debug.LogError($"[MPUD Smoke] EntryPointNotFound: {exception.Message}");
+                    return;
+                }
+                catch (BadImageFormatException exception)
+                {
+                    Debug.LogError($"[MPUD Smoke] BadImageFormat: {exception.Message}");
+                    return;
+                }
+
                 Debug.Log($"[MPUD Smoke] create_hand_tracker status: {status}");
 
                 if (status != MpudStatus.Ok)
@@ -40,8 +67,15 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
                 }
                 else
                 {
-                    MpudBridge.mpud_destroy_hand_tracker(tracker);
-                    Debug.Log("[MPUD Smoke] destroy_hand_tracker completed");
+                    try
+                    {
+                        MpudBridge.mpud_destroy_hand_tracker(tracker);
+                        Debug.Log("[MPUD Smoke] destroy_hand_tracker completed");
+                    }
+                    catch (Exception exception)
+                    {
+                        Debug.LogWarning($"[MPUD Smoke] destroy failed: {exception.Message}");
+                    }
                 }
             }
             finally

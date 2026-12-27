@@ -1,6 +1,6 @@
 # MediaPipe Windows Editor Support Plan
 
-Status: 계획만 확정, 미착수. macOS Editor (v1.0.0, `6d31f1e`) 정상 동작을 기준으로 Windows 포트 시 변경 범위를 고정한다.
+Status: 완료 (2026-12-27). Windows 11 + Unity 6000.7.1f1 Editor와 Mono Player에서 4종 실제 검출을 확인했다. 현재 빌드 절차는 [Native/README.md](../Native/README.md)가 기준이며, 아래는 착수 전 계획 기록이다. DLL 패키지 동봉과 IL2CPP는 남아 있다.
 
 ## Goal
 
