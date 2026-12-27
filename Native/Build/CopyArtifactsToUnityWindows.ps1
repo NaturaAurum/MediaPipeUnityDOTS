@@ -4,7 +4,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $NativeDir = Split-Path -Parent $ScriptDir
 $RepoRoot = Split-Path -Parent $NativeDir
 $Src = Join-Path $NativeDir "Artifacts/WindowsEditor/mpud_bridge.dll"
-$DestDir = Join-Path $RepoRoot "MediaPipeUnityDOTS/Assets/Plugins/Windows/x86_64"
+$DestDir = Join-Path $RepoRoot "MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/Windows/x86_64"
 $Dest = Join-Path $DestDir "mpud_bridge.dll"
 
 if (-not (Test-Path $Src)) {

@@ -22,7 +22,7 @@ PluginImporter:
         Exclude OSXUniversal: 1
         Exclude WebGL: 1
         Exclude Win: 1
-        Exclude Win64: 1
+        Exclude Win64: 0
         Exclude iOS: 1
   - first:
       Any: 

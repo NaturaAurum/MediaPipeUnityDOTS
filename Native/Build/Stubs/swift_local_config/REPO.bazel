@@ -1,0 +1,1 @@
+# Windows 전용 스텁. rules_swift가 swiftc.exe를 요구하지 않도록 빈 저장소로 대체한다.

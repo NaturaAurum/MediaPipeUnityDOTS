@@ -28,7 +28,8 @@ https://github.com/NaturaAurum/MediaPipeUnityDOTS.git?path=/MediaPipeUnityDOTS/A
 | Editor 실행 증거 | macOS `26.5.1`·`27.2`, Apple M4 Pro, Hand·Face·Pose·Holistic 실제 검출 |
 | Player 실행 증거 | 같은 호스트의 macOS Standalone **Mono**, 네트워크·Homebrew 접근 차단 상태의 4종 실제 검출 |
 | 별도 Mac | 아직 검증하지 않음. 같은 호스트의 sandbox 실행으로 대체해 완료 처리하지 않음 |
-| IL2CPP·Intel Mac·다른 OS | 지원 검증 범위 밖 |
+| Windows x64 | 저장소에서 [DLL 직접 빌드](Native/README.md#windows-x64-빌드) 필요, 패키지 미동봉. Windows 11에서 Editor와 Mono Player의 4종 실제 검출 확인 |
+| IL2CPP·Intel Mac·그 외 OS | 지원 검증 범위 밖 |
 | Depth | 선택적 Inference Engine 모델 경로. 네이티브 4종과 별도이며 위 Player 검증에 포함하지 않음 |
 
 macOS 최소 버전은 브리지 하나가 아니라 **동봉한 모든 dylib의 Mach-O 최소 OS 중 최댓값**입니다. 현재 번들은 12개 dylib, 45,401,664바이트입니다.

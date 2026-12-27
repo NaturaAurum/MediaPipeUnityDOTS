@@ -4,7 +4,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 NATIVE_DIR="$(dirname "$SCRIPT_DIR")"
 REPO_ROOT="$(dirname "$NATIVE_DIR")"
 SRC="$NATIVE_DIR/Artifacts/WindowsEditor/mpud_bridge.dll"
-DEST_DIR="$REPO_ROOT/MediaPipeUnityDOTS/Assets/Plugins/Windows/x86_64"
+DEST_DIR="$REPO_ROOT/MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/Windows/x86_64"
 DEST="$DEST_DIR/mpud_bridge.dll"
 
 # Git Bash / MSYS 경로 정규화

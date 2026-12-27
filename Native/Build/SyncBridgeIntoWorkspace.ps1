@@ -25,7 +25,7 @@ if (Test-Path $PatchDir) {
                     Write-Host "[Patch] Skip (windows-only): $PatchName"
                     continue
                 }
-                if ($Windows -and $PatchName -like "macos_*") {
+                if ($Windows -and $PatchName -like "*macos*") {
                     Write-Host "[Patch] Skip (macos-only): $PatchName"
                     continue
                 }

@@ -15,7 +15,6 @@ if ! command -v "$BAZEL_CMD" >/dev/null 2>&1; then
     exit 1
 fi
 
-# MediaPipe v0.10.33는 3.9~3.12 requirements lock만 제공한다.
 : "${HERMETIC_PYTHON_VERSION:=3.12}"
 export HERMETIC_PYTHON_VERSION
 
@@ -122,6 +121,8 @@ BAZEL_BUILD_FLAGS=(--config=windows)
 cd "$UPSTREAM_MP"
 
 read -r EXPECTED_BAZEL_VERSION < .bazelversion
+# Windows 체크아웃(CRLF)에서 붙는 CR을 제거한다.
+EXPECTED_BAZEL_VERSION="${EXPECTED_BAZEL_VERSION%$'\r'}"
 ACTUAL_BAZEL_VERSION="$($BAZEL_CMD "${BAZEL_STARTUP_FLAGS[@]}" version 2>/dev/null | awk '/Build label:/ { print $3; exit }')"
 if [ -z "$ACTUAL_BAZEL_VERSION" ] || [ "$ACTUAL_BAZEL_VERSION" != "$EXPECTED_BAZEL_VERSION" ]; then
     echo "[Error] bazelisk resolved Bazel '$ACTUAL_BAZEL_VERSION' but expected '$EXPECTED_BAZEL_VERSION'." >&2
@@ -151,13 +152,10 @@ echo "[Build] Building mpud_bridge.dll..."
 "$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" build "${BAZEL_FETCH_FLAGS[@]}" "${BAZEL_BUILD_FLAGS[@]}" -c opt \
     //mediapipe/mpud_bridge:mpud_bridge.dll
 
-BAZEL_BIN="$("$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" info -c opt bazel-bin 2>/dev/null)"
+# --config=windows가 없으면 기본 cpu인 darwin_arm64 출력 경로가 반환된다.
+BAZEL_BIN="$("$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" info "${BAZEL_BUILD_FLAGS[@]}" -c opt bazel-bin 2>/dev/null | tr -d '\r')"
 # Windows 경로 정규화 (Git Bash에서는 /c/... 형태일 수 있음)
 BAZEL_BIN_UNIX="$BAZEL_BIN"
-if [ -z "$BAZEL_BIN" ]; then
-    BAZEL_BIN="$("$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" info --config=windows -c opt bazel-bin 2>/dev/null || true)"
-    BAZEL_BIN_UNIX="$BAZEL_BIN"
-fi
 
 # Bazel 출력물 찾기 (확장자 변형 대응)
 DLL_SRC=""
@@ -180,7 +178,8 @@ if [ -z "$DLL_SRC" ] || [ ! -f "$DLL_SRC" ]; then
 fi
 
 mkdir -p "$NATIVE_DIR/Artifacts/WindowsEditor"
-cp "$DLL_SRC" "$NATIVE_DIR/Artifacts/WindowsEditor/mpud_bridge.dll"
+# Bazel 산출물은 읽기 전용이므로 재빌드 시 덮어쓰려면 -f가 필요하다.
+cp -f "$DLL_SRC" "$NATIVE_DIR/Artifacts/WindowsEditor/mpud_bridge.dll"
 
 # OpenCV DLL 동반 복사 시도 (런타임 의존성)
 if [ -n "${MPUD_OPENCV_ROOT:-}" ]; then

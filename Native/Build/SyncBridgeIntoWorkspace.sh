@@ -30,8 +30,8 @@ if [ -d "$PATCH_DIR" ] && ls "$PATCH_DIR"/*.diff 1>/dev/null 2>&1; then
             echo "[Patch] Skip (windows-only): $PATCH_NAME"
             continue
         fi
-        # macOS 빌드에서는 windows 패치 스킵, 반대도 동일? macos_ 패치도 윈도우에서 스킵
-        if [ "$IS_WINDOWS_BUILD" = "true" ] && [[ "$PATCH_NAME" == macos_* ]]; then
+        # Windows 빌드에서는 이름에 macos가 들어간 패치를 스킵 (opencv_minimal_macos.diff 포함)
+        if [ "$IS_WINDOWS_BUILD" = "true" ] && [[ "$PATCH_NAME" == *macos* ]]; then
             echo "[Patch] Skip (macos-only): $PATCH_NAME"
             continue
         fi

@@ -1,15 +1,12 @@
-# 공통
-# 기본(macOS)은 bzlmod, Windows는 build:windows 설정에서 WORKSPACE 모드로 전환한다.
+# macOS Apple Silicon 기본 설정
 common --enable_bzlmod
 common --experimental_repository_downloader_retries=5
-common --define=MEDIAPIPE_DISABLE_GPU=1
 
-# --- macOS (기본) ---
-# 기존 BuildMacosEditor.sh가 --config 없이 동작하므로 기본 build를 macOS로 유지
 build --repo_env=RULES_PYTHON_IGNORE_ROOT_USER_ERROR=1
 build --cpu=darwin_arm64
 build --apple_platform_type=macos
 build --macos_minimum_os=10.16
+build --define=MEDIAPIPE_DISABLE_GPU=1
 # Holistic 양자화 모델이 Apple Silicon XNNPACK SME/SME2 커널에서 SIGILL로 죽으므로 제외 (NEON/I8MM/DotProd 유지)
 build --define=xnn_enable_arm_sme=false
 build --define=xnn_enable_arm_sme2=false
@@ -17,24 +14,16 @@ build --define=xnn_enable_arm_sme2=false
 # MediaPipe v1.0.0의 api3/node는 consteval을 사용하므로 C++20 필요
 build --cxxopt=-std=c++20
 build --host_cxxopt=-std=c++20
+
+# 경고 억제, visibility 제어
 build --copt=-w
 build --copt=-fvisibility=hidden
-
-# macOS config 별칭 (명시적 --config=macos 사용 시)
-build:macos --cpu=darwin_arm64
-build:macos --apple_platform_type=macos
-build:macos --macos_minimum_os=10.16
-build:macos --cxxopt=-std=c++20
-build:macos --host_cxxopt=-std=c++20
-build:macos --copt=-w
-build:macos --copt=-fvisibility=hidden
-build:macos --define=MEDIAPIPE_DISABLE_GPU=1
 
 # --- Windows ---
 # MSVC용 C++20, 경고 억제. visibility는 MSVC에서 무시됨.
 # 중요: 기본 build가 darwin_arm64이므로 Windows에서는 cpu를 x64_windows로 덮어써야 함
-# Windows 패치(windows_opencv4_compat 등)와 external/ include 경로는 WORKSPACE 모드를 전제로 한다.
-common:windows --noenable_bzlmod
+# rules_swift의 자동 설정은 Windows에서 swiftc.exe가 없으면 실패한다. 브리지는 Swift를 쓰지 않으므로 빈 저장소로 대체한다.
+common:windows --override_repository=rules_swift~~non_module_deps~build_bazel_rules_swift_local_config=../../Build/Stubs/swift_local_config
 build:windows --cpu=x64_windows
 build:windows --host_cpu=x64_windows
 build:windows --cxxopt=/std:c++20
@@ -48,7 +37,14 @@ build:windows --host_conlyopt=/std:c11
 build:windows --conlyopt=/experimental:c11atomics
 build:windows --host_conlyopt=/experimental:c11atomics
 build:windows --copt=/W0
-build:windows --copt=/Iexternal/com_google_protobuf/src
-build:windows --host_copt=/Iexternal/com_google_protobuf/src
+build:windows --copt=/Iexternal/protobuf~/src
+build:windows --host_copt=/Iexternal/protobuf~/src
 build:windows --define=MEDIAPIPE_DISABLE_GPU=1
+# protobuf 34 미만에서 MSVC + Bazel 조합을 허용하는 공식 플래그
+build:windows --define=protobuf_allow_msvc=true
 build:windows --features=-fully_static_link  # Windows 동적 링크 (DLL) 허용
+# protobuf의 UntypedMessage는 재귀 variant라서 MSVC C++20 모드에서 불완전 타입 오류가 난다. 해당 파일만 C++17로 컴파일한다.
+build:windows --per_file_copt=google/protobuf/json/internal/(untyped_message|parser|unparser)\.cc$@/std:c++17
+build:windows --host_per_file_copt=google/protobuf/json/internal/(untyped_message|parser|unparser)\.cc$@/std:c++17
+# MSVC가 Eigen의 __forceinline을 모두 펼치면 이 파일 하나에 10분 이상 걸린다.
+build:windows --per_file_copt=mediapipe/tasks/cc/vision/custom_ops/fused_batch_norm\.cc$@/DEIGEN_STRONG_INLINE=inline
