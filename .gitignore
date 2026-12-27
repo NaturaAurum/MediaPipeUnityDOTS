@@ -67,5 +67,6 @@ Native/Artifacts/MacosEditor/*.build-inputs
 Native/Artifacts/WindowsEditor/*.dll
 Native/Artifacts/WindowsEditor/*.pdb
 Native/Artifacts/WindowsEditor/*.lib
-# Windows 플러그인은 아직 패키지에 동봉하지 않는다. 빌드 스크립트가 생성하며 .meta만 추적한다.
-MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/Windows/**/*.dll
+# Windows 플러그인은 아직 패키지에 동봉하지 않는다. DLL 없이 .meta만 추적하면 Unity가 .meta를 지운다.
+MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/Windows/
+MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/Windows.meta

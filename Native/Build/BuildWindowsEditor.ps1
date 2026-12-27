@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 param(
     [string]$OpencvRoot = $env:OPENCV_ROOT,
     [string]$HermeticPythonVersion = "3.12"
@@ -12,22 +12,6 @@ $UpstreamMp = Join-Path $NativeDir "Upstream/mediapipe"
 function Write-Info($msg) { Write-Host "[Info] $msg" -ForegroundColor Cyan }
 function Write-Warn($msg) { Write-Host "[Warning] $msg" -ForegroundColor Yellow }
 function Write-Err($msg) { Write-Host "[Error] $msg" -ForegroundColor Red }
-
-function Invoke-Bazel {
-    param([string[]]$Args, [switch]$AllowFail, [switch]$NoOutput)
-    $prevEAP = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        if ($NoOutput) {
-            & $BazelCmd @Args 2>&1 | Out-Null
-        } else {
-            & $BazelCmd @Args
-        }
-        $exit = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $prevEAP }
-    if (-not $AllowFail -and $exit -ne 0) { throw "bazel $Args failed with exit $exit" }
-    return $exit
-}
 
 # --- bazelisk 확인 ---
 $BazelCmd = $null

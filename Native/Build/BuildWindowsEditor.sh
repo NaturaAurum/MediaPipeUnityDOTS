@@ -37,11 +37,15 @@ OPENCV_FOUND=""
 for cand in "${OPENCV_CANDIDATES[@]}"; do
     # Git Bash 경로와 Windows 경로 모두 확인
     cand_unix="${cand//\\//}"
-    if [ -f "$cand_unix/include/opencv2/opencv.hpp" ] || [ -f "$cand_unix/build/include/opencv2/opencv.hpp" ]; then
+    if [ -f "$cand_unix/include/opencv2/opencv.hpp" ]; then
         OPENCV_FOUND="$cand_unix"
         break
     fi
     # 하위 build 폴더 확인
+    if [ -f "$cand_unix/build/include/opencv2/opencv.hpp" ]; then
+        OPENCV_FOUND="$cand_unix/build"
+        break
+    fi
     if [ -f "$cand_unix/x64/vc16/lib/opencv_world4100.lib" ] || [ -f "$cand_unix/x64/vc15/lib/opencv_world3410.lib" ]; then
         OPENCV_FOUND="$cand_unix"
         break

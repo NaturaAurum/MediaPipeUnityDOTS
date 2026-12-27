@@ -33,7 +33,7 @@ Native\Build\CopyArtifactsToUnityWindows.ps1
 
 Git Bash에서는 같은 이름의 `.sh`를 사용합니다. 모델은 Git Bash에서 `Native/Build/DownloadModels.sh`를 실행하거나 Unity의 모델 메뉴로 받습니다. 샘플이 필요하면 `python Tools/ImportSamples.py`를 실행합니다.
 
-결과는 `Runtime/Plugins/Windows/x86_64/`의 `mpud_bridge.dll`과 `opencv_world4100.dll`입니다. `.dll`은 Git에서 제외하고 `.meta`만 추적합니다. 브리지는 동적 CRT(`/MD`)를 사용하므로 배포 대상 PC에는 Visual C++ 2015–2022 재배포 패키지가 필요합니다.
+결과는 `Runtime/Plugins/Windows/x86_64/`의 `mpud_bridge.dll`과 `opencv_world4100.dll`입니다. DLL과 `.meta`는 모두 Git에서 제외합니다. 브리지는 동적 CRT(`/MD`)를 사용하므로 배포 대상 PC에는 Visual C++ 2015–2022 재배포 패키지가 필요합니다.
 
 ## 산출물
 

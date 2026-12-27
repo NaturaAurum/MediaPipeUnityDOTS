@@ -58,25 +58,17 @@ if [ "$IS_WINDOWS_BUILD" = "true" ] && [ -n "${MPUD_OPENCV_ROOT:-}" ]; then
         REST="${OPENCV_WIN_PATH:2}"
         OPENCV_WIN_PATH="${DRIVE^^}:$REST"
     fi
-    # Bazel WORKSPACE는 C:\\opencv\\build 형태 (더블 백슬래시) 또는 C:/opencv/build 모두 허용
-    # 현재 WORKSPACE 기본값: "C:\\opencv\\build" → 이를 OPENCV_WIN_PATH로 치환
+    OPENCV_WIN_PATH="${OPENCV_WIN_PATH//\\//}"
     WORKSPACE_FILE="$UPSTREAM_MP/WORKSPACE"
-    if [ -f "$WORKSPACE_FILE" ]; then
-        # 이미 패치된 상태면 스킵 (동일 경로)
-        if ! grep -qF "$OPENCV_WIN_PATH" "$WORKSPACE_FILE"; then
-            echo "[Patch] Windows OpenCV path -> $OPENCV_WIN_PATH"
-            # sed로 치환: path = "C:\\opencv\\build" → path = "C:/opencv/build" 또는 지정 경로
-            # 백슬래시 이스케이프 처리
-            ESCAPED_PATH="${OPENCV_WIN_PATH//\\/\\\\}"
-            # WORKSPACE에서 windows_opencv의 path 항목만 치환
-            # 간단히 첫 번째 C:\\opencv\\build occurrence를 치환 (windows_opencv 블록)
-            sed -i.bak "s|path = \"C:\\\\\\\\opencv\\\\\\\\build\"|path = \"$ESCAPED_PATH\"|g" "$WORKSPACE_FILE" || \
-            sed -i.bak "s|path = \"C:/opencv/build\"|path = \"$ESCAPED_PATH\"|g" "$WORKSPACE_FILE" || true
-            rm -f "$WORKSPACE_FILE.bak"
-        else
-            echo "[Patch] Windows OpenCV path already set: $OPENCV_WIN_PATH"
-        fi
+    # 이전 실행이 남긴 값과 무관하게 windows_opencv 블록의 path를 항상 지정 경로로 바꾼다.
+    SED_PATH="$(printf '%s' "$OPENCV_WIN_PATH" | sed 's/[&|]/\\&/g')"
+    sed -i.bak "/name = \"windows_opencv\"/,/^)/ s|path = \"[^\"]*\"|path = \"$SED_PATH\"|" "$WORKSPACE_FILE"
+    rm -f "$WORKSPACE_FILE.bak"
+    if ! grep -qF "path = \"$OPENCV_WIN_PATH\"" "$WORKSPACE_FILE"; then
+        echo "[Error] windows_opencv path not found in $WORKSPACE_FILE" >&2
+        exit 1
     fi
+    echo "[Patch] Windows OpenCV path -> $OPENCV_WIN_PATH"
 fi
 
 echo "[Sync] Done"

@@ -14,8 +14,7 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
 
             if (!MpudBridge.IsAvailable)
             {
-                Debug.LogWarning($"[MPUD Smoke] Native library not available: {MpudBridge.GetLoadErrorHint()} — GetLastError: {MpudBridge.GetLastError()}");
-                Debug.Log("[MPUD Smoke] === Smoke Test Complete (no crash - library missing) ===");
+                Debug.LogError($"[MPUD Smoke] Native library not available: {MpudBridge.GetLoadErrorHint()} — GetLastError: {MpudBridge.GetLastError()}");
                 return;
             }
 
@@ -47,7 +46,6 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
                 catch (DllNotFoundException exception)
                 {
                     Debug.LogError($"[MPUD Smoke] DllNotFound: {exception.Message} — {MpudBridge.GetLoadErrorHint()}");
-                    Debug.Log("[MPUD Smoke] === Smoke Test Complete (DllNotFound - build required) ===");
                     return;
                 }
                 catch (EntryPointNotFoundException exception)

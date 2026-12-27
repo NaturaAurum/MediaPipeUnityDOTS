@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 param([switch]$Windows)
 
 $ErrorActionPreference = "Stop"
@@ -66,22 +66,16 @@ if (Test-Path $PatchDir) {
 
 # Windows: MPUD_OPENCV_ROOT 환경변수로 WORKSPACE 경로 치환
 if ($Windows -and $env:MPUD_OPENCV_ROOT) {
-    $OpencvPath = $env:MPUD_OPENCV_ROOT
+    $OpencvPath = $env:MPUD_OPENCV_ROOT.Replace('\', '/')
     $WorkspaceFile = Join-Path $UpstreamMp "WORKSPACE"
-    if (Test-Path $WorkspaceFile) {
-        $content = Get-Content $WorkspaceFile -Raw
-        if (-not $content.Contains($OpencvPath)) {
-            Write-Host "[Patch] Windows OpenCV path -> $OpencvPath"
-            # 이스케이프: \ -> \\
-            $escaped = $OpencvPath -replace "\\", "\\"
-            # 두 가지 형태 모두 치환 시도
-            $content = $content -replace 'path = "C:\\\\opencv\\\\build"', "path = `"$escaped`""
-            $content = $content -replace 'path = "C:/opencv/build"', "path = `"$escaped`""
-            Set-Content -Path $WorkspaceFile -Value $content -NoNewline
-        } else {
-            Write-Host "[Patch] Windows OpenCV path already set: $OpencvPath"
-        }
-    }
+    # 이전 실행이 남긴 값과 무관하게 windows_opencv 블록의 path를 항상 지정 경로로 바꾼다.
+    $pattern = '(name = "windows_opencv",[^)]*?path = ")[^"]*'
+    $content = [System.IO.File]::ReadAllText($WorkspaceFile)
+    if ($content -notmatch $pattern) { throw "windows_opencv path not found in $WorkspaceFile" }
+    $content = $content -replace $pattern, ('${1}' + $OpencvPath.Replace('$', '$$'))
+    # WriteAllText는 PowerShell 버전과 무관하게 BOM 없는 UTF-8로 쓴다.
+    [System.IO.File]::WriteAllText($WorkspaceFile, $content)
+    Write-Host "[Patch] Windows OpenCV path -> $OpencvPath"
 }
 
 Write-Host "[Sync] Done"
