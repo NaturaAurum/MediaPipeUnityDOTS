@@ -26,6 +26,10 @@
   - `Sample/`: samples and validation.
 - `Native/`: native bridge and build scripts. `Docs/`: architecture notes and decisions.
 
+## Experimental: Depth
+
+- Depth (DA-V2 Small Z correction) is an experimental feature, not a supported one. Exclude it from optimization, performance measurement, new tests, and new issues unless the user explicitly asks for Depth work. Verify that measurement plans have no Depth-ON condition and record Depth as OFF.
+
 ## UI / ECS Boundary
 
 - New UI: UI Toolkit + MVVM. UniTask, R3, and VContainer are allowed only in UI/App code.

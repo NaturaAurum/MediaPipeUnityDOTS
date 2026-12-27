@@ -12,12 +12,13 @@ UPM 패키지 `com.natura-aurum.mediapipe-unity-dots`, 버전 `0.1.0`. Unity `60
 | Face | MediaPipe → Models → Download Face Task Model | 같은 폴더의 `face_landmarker.task` |
 | Pose | MediaPipe → Models → Download Pose Task Model | 같은 폴더의 `pose_landmarker_full.task` |
 | Holistic | MediaPipe → Models → Download Holistic Task Model | 같은 폴더의 `holistic_landmarker.task` |
-| Depth, 선택 사항 | MediaPipe → Download Depth Model (DA-V2 Small) | `Assets/MediaPipeUnityDots/Models/depth_anything_v2_small.onnx` |
+| Depth, 실험 기능·선택 사항 | MediaPipe → Download Depth Model (DA-V2 Small) | `Assets/MediaPipeUnityDots/Models/depth_anything_v2_small.onnx` |
 
 - [ModelManifest.txt](EditorTool/ModelManifest.txt)가 출처·리비전·SHA-256의 기준입니다. 첫 다운로드는 명시적으로 실행합니다. 패키지 캐시에는 쓰지 않습니다.
 - 임시 다운로드의 해시를 확인한 뒤 교체합니다. 실패하면 기존 정상 파일을 보존하고 오류를 보고합니다. 준비된 모델을 사용하는 추론은 네트워크가 필요 없습니다.
 - Task 모델은 StreamingAssets에 들어가므로 macOS Player에서도 `ModelPaths.GetPath(TrackingModel.Hand)` 등으로 접근합니다.
 - 서비스 생성자의 `modelPath` 또는 Provider의 Inspector `Model Path`로 별도 모델을 지정할 수 있습니다. 사용자 모델의 호환성·라이선스·배포와 Player에서 유효한 경로는 소비자가 책임집니다. 외부 절대 경로의 파일을 자동으로 Player에 복사하지 않습니다.
+- **Depth는 실험 기능입니다.** MediaPipe에 포함된 기능이 아니라 별도 모델로 손·포즈의 표시 Z를 보정하며, 기본값은 꺼짐입니다. 켜면 프레임 시간이 늘고 보정 이득은 입증되지 않아 정식 지원과 성능 검증 대상에서 제외합니다.
 - Depth는 `.onnx`를 Inference Engine의 `ModelAsset`으로 Import합니다. 기존 `.meta`와 소비자 importer 설정은 덮어쓰지 않으며, 처음 설치할 때만 패키지의 GUID 템플릿을 만듭니다. Provider를 선택하고 **MediaPipe → Models → Assign Depth Model To Selected Providers**로 연결합니다. Player에는 직렬화된 `ModelAsset` 참조로 포함하며 ONNX 파일 경로로 로드하지 않습니다.
 - 씬 빌드 검사는 활성 Provider가 사용하는 모델을 검사합니다. 기본 Task 모델의 손상·누락, Depth의 미연결 상태는 빌드 오류입니다. 직접 서비스만 사용하는 코드의 모델 준비는 소비자 검증으로 확인해야 합니다.
 
