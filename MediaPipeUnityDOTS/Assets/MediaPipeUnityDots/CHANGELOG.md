@@ -18,9 +18,9 @@
 
 ### 변경
 
+- Hand·Face·Pose·Holistic이 ECS에 원본 결과를 쓰는 시점을 `LateUpdate`에서 `Update`로 앞당겼습니다. 다른 컴포넌트가 자신의 `Update`에서 이 데이터를 읽으면 실행 순서에 따라 이전 결과를 볼 수 있습니다.
 - One Euro 영상 XY 기본값(min cutoff Hz / beta)을 손 `0.3 / 60`, 얼굴·포즈 `0.1 / 60`, 공통 Z를 `0.1 / 40`으로 변경. 월드 XYZ beta에는 손 `0.61`, 포즈 `0.37`을 곱합니다. 인자 없는 `OneEuroLandmarkFilter`는 손 설정을 사용하며 Tracking Demo의 XY beta 범위는 0~100입니다.
 - Tracking Demo의 개별·Holistic 작성자가 화면비를 반영한 기준점 8개로 연속성을 판정합니다. 2px 잡음의 합성 입력에서 작은 손·얼굴의 정지 토큰 유지율이 각각 67.3%·53.9%에서 모두 100%로 올랐습니다(웹캠 실측 아님).
-
 - 데모 씬·UI·테마·프로필·설정을 선택형 `Samples~/TrackingDemo`로 이동. 원본 SampleScene 의존 없는 `Landmark API` 샘플 추가.
 - 코어와 샘플 테스트 어셈블리 분리. 실제 패널 연결 및 submit 이벤트로 UI 동작 검증.
 - 렌더러가 직접 반복 평활화하던 경로를 제거하고 별도 필터 결과를 소비하도록 변경.
@@ -29,6 +29,7 @@
 
 ### 수정
 
+- Hand·Face·Pose·Holistic 결과를 회수한 프레임에 필터링하고 렌더링합니다.
 - 결과 대기와 새 미검출을 구분하고 오류·stale·reset·dispose 후 이전 데이터를 새 결과로 발행하지 않도록 정리.
 - 사용자 필터 reset 예외 및 교체 실패 후 이전 캐시가 정상 출력으로 재사용되던 경우를 차단.
 - 큰 interop 구조체를 값으로 왕복하던 회귀 검증의 Mono 크래시 경로를 ref 기반으로 변경.

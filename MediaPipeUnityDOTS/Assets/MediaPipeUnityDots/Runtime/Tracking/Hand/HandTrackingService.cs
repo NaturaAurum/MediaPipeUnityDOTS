@@ -117,10 +117,13 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         /// flipVertically=true이면 소유 슬롯에서 상하 반전 후 submit.
         /// </summary>
         public bool TrySubmit(Color32[] pixels, int width, int height, bool flipVertically, CaptureStamp stamp)
+            => TrySubmit(pixels, width, height, flipVertically, stamp, false);
+
+        private bool TrySubmit(Color32[] pixels, int width, int height, bool flipVertically, CaptureStamp stamp, bool lateRetry)
         {
             ThrowIfDisposed();
 
-            if (!_worker.IsAccepting)
+            if (!_worker.CanSubmit(lateRetry))
             {
                 return false;
             }
@@ -163,7 +166,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 Height = height,
                 SubmitTimestampUs = submitTimestampUs,
             };
-            if (!_worker.TrySubmit(in item))
+            if (!_worker.TrySubmit(in item, lateRetry))
             {
                 _submitGate.Reset();
                 return false;
@@ -426,12 +429,12 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        internal bool TrySubmitLatest(WebcamFrameProvider source)
+        internal bool TrySubmitLatest(WebcamFrameProvider source, bool lateRetry = false)
         {
             var stamp = source.LatestStamp;
-            return _submitGate.CanOffer(stamp) && _worker.IsAccepting
+            return _submitGate.CanOffer(stamp) && _worker.CanSubmit(lateRetry)
                 && source.LatestPixels is { } pixels
-                && TrySubmit(pixels, source.LatestPixelWidth, source.LatestPixelHeight, source.LatestFlipVertically, stamp);
+                && TrySubmit(pixels, source.LatestPixelWidth, source.LatestPixelHeight, source.LatestFlipVertically, stamp, lateRetry);
         }
 
         private void ThrowIfDisposed()

@@ -62,6 +62,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private TrackerWorkItem _pending;
         // Mono에서 큰 Holistic 결과를 값 인자로 넘기지 않고 슬롯에 직접 쓴다.
         private readonly Completion[] _completed;
+        private readonly bool _bufferNext;
         private int _head;
         private int _count;
         private bool _workerBusy;
@@ -107,7 +108,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         internal TrackerWorker(string name, ITrackerWorkerBody<TCompletion> body, bool bufferNext, int createTimeoutMs = 10000)
         {
             _body = body ?? throw new ArgumentNullException(nameof(body));
-            _completed = new Completion[bufferNext ? 2 : 1];
+            _bufferNext = bufferNext;
+            // Update 이후 완료된 한 건도 다음 Poll까지 보존한다.
+            _completed = new Completion[bufferNext ? 3 : 2];
             _thread = new Thread(WorkLoop) { IsBackground = true, Name = name };
             _started = true;
             _thread.Start();
@@ -164,19 +167,17 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        // 프레임당 한 건만 회수하므로 완료 결과를 비운 뒤에만 다음 입력을 받는다.
-        private bool CanAccept => !_disposed && !_stopRequested && !_faulted && !_resetRequested
-            && _thread.IsAlive && !_hasPending && _count == 0
-            && (!_workerBusy || (_completed.Length > 1 && !_pressure.Suppressed));
+        private bool CanAccept(bool lateRetry) => !_disposed && !_stopRequested && !_faulted && !_resetRequested
+            && _thread.IsAlive && !_hasPending && (_count == 0 || (lateRetry && _count == 1))
+            && (!_workerBusy || (_bufferNext && !_pressure.Suppressed));
 
-        public bool IsAccepting
+        public bool IsAccepting => CanSubmit(false);
+
+        internal bool CanSubmit(bool lateRetry)
         {
-            get
+            lock (_gate)
             {
-                lock (_gate)
-                {
-                    return CanAccept;
-                }
+                return CanAccept(lateRetry);
             }
         }
 
@@ -202,11 +203,13 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        public bool TrySubmit(in TrackerWorkItem item)
+        public bool TrySubmit(in TrackerWorkItem item) => TrySubmit(in item, false);
+
+        internal bool TrySubmit(in TrackerWorkItem item, bool lateRetry)
         {
             lock (_gate)
             {
-                if (!CanAccept)
+                if (!CanAccept(lateRetry))
                 {
                     return false;
                 }
@@ -390,7 +393,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 var ok = false;
                 var result = default(TCompletion);
                 string error = null;
-                var start = _completed.Length > 1 ? Stopwatch.GetTimestamp() : 0;
+                var start = _bufferNext ? Stopwatch.GetTimestamp() : 0;
                 try
                 {
                     ok = _body.Invoke(in item, out result, out error);
@@ -401,13 +404,13 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     error = "exception: " + exception.Message;
                 }
 
-                var workUs = _completed.Length > 1
+                var workUs = _bufferNext
                     ? (Stopwatch.GetTimestamp() - start) * 1_000_000L / Stopwatch.Frequency
                     : 0;
                 lock (_gate)
                 {
                     _workerBusy = false;
-                    if (_completed.Length > 1 && item.Generation == _generation)
+                    if (_bufferNext && item.Generation == _generation)
                     {
                         _pressure.Observe(item.Stamp, workUs);
                     }
