@@ -287,7 +287,7 @@ PluginImporter:
 """
 
 
-def collect_graph(root: Path) -> tuple[list[Path], dict[Path, str], dict[str, Path]]:
+def collect_graph(root: Path, reuse: Path | None) -> tuple[list[Path], dict[Path, str], dict[str, Path]]:
     root = root.resolve()
     ensure_arm64(root)
     source_to_name: dict[Path, str] = {root: root.name}
@@ -310,6 +310,8 @@ def collect_graph(root: Path) -> tuple[list[Path], dict[Path, str], dict[str, Pa
                     f"의존성을 찾을 수 없습니다: {source.name} -> {dependency}\n"
                     "@rpath 의존성은 LC_RPATH 또는 같은 패키지 파일로 확인되어야 합니다."
                 )
+            if reuse and resolved != root:
+                resolved = reuse / resolved.name
             ensure_arm64(resolved)
             name = resolved.name
             existing = known_by_name.get(name)
@@ -456,29 +458,25 @@ def write_static_notices(license_dir: Path, upstream_root: Path) -> None:
 
 def write_licenses(
     output_dir: Path,
-    files: list[Path],
+    prefixes: dict[str, Path],
     upstream_root: Path,
+    reuse: Path | None,
+    owners: dict[str, str],
 ) -> list[Path]:
     license_dir = output_dir / "ThirdPartyLicenses"
     if license_dir.exists():
         shutil.rmtree(license_dir)
     license_dir.mkdir(parents=True)
 
-    prefixes: dict[str, Path] = {}
-    for source in files:
-        owner = formula_prefix(source)
-        if owner is None:
-            if source.name == "libmpud_bridge.dylib":
-                continue
-            raise PackagingError(f"라이선스 출처를 확인할 수 없습니다: {source}")
-        formula, prefix = owner
-        prefixes[formula] = prefix
-
-    for formula, prefix in sorted(prefixes.items()):
+    for formula in sorted(set(owners.values()) - {"bridge"}):
+        target = license_dir / f"{safe_license_name(formula)}.txt"
+        if reuse:
+            shutil.copy2(reuse / "ThirdPartyLicenses" / target.name, target)
+            continue
+        prefix = prefixes[formula]
         candidates = license_files(prefix)
         if not candidates:
             raise PackagingError(f"라이선스 파일을 찾을 수 없습니다: {formula}")
-        target = license_dir / f"{safe_license_name(formula)}.txt"
         with target.open("w", encoding="utf-8") as stream:
             stream.write(f"Dependency: {formula}\nInstalled version: {prefix.name}\n\n")
             for candidate in candidates:
@@ -517,16 +515,21 @@ def write_manifest(
     source_to_name: dict[Path, str],
     license_paths: list[Path],
     upstream_root: Path,
+    owners: dict[str, str],
 ) -> None:
     manifest = destination / "native-dependency-manifest.txt"
     total = sum((destination / source_to_name[source]).stat().st_size for source in files)
     minimum_versions = []
     for source in files:
         commands = run("otool", "-l", str(destination / source_to_name[source]), capture=True)
-        minimum_versions.extend(
-            tuple(int(part) for part in value.split("."))
-            for value in re.findall(r"\bminos\s+([0-9.]+)", commands)
-        )
+        versions = re.findall(r"\bminos\s+([0-9.]+)", commands)
+        if not versions:
+            raise PackagingError(f"{source.name}: Mach-O minos가 없습니다.")
+        for value in versions:
+            version = tuple(map(int, value.split(".")))
+            if version > (26, 0, 0):
+                raise PackagingError(f"{source.name}: minos {value} > 26.0")
+            minimum_versions.append(version)
     lines = [
         "MediaPipeUnityDots macOS arm64 native bundle",
         "architecture: arm64",
@@ -540,11 +543,10 @@ def write_manifest(
     ]
     for source in sorted(files, key=lambda item: source_to_name[item]):
         path = destination / source_to_name[source]
-        owner = formula_prefix(source)
         lines.extend(
             [
                 f"bundle: {path.name}",
-                f"source: {owner[0] if owner else 'bridge'}",
+                f"source: {owners[path.name]}",
                 f"size: {path.stat().st_size}",
                 f"sha256: {sha256_file(path)}",
             ]
@@ -561,7 +563,7 @@ def write_manifest(
 
 
 
-def package(root: Path, destination: Path, upstream_root: Path) -> None:
+def package(root: Path, destination: Path, upstream_root: Path, reuse: Path | None) -> None:
     if sys.platform != "darwin":
         raise PackagingError("macOS에서만 실행할 수 있습니다.")
     if not shutil.which("otool") or not shutil.which("install_name_tool") or not shutil.which("codesign"):
@@ -570,7 +572,29 @@ def package(root: Path, destination: Path, upstream_root: Path) -> None:
         raise PackagingError(f"빌드 산출물이 없습니다: {root}\n먼저 BuildMacosEditor.sh를 실행하세요.")
     verify_build_input_record(root, upstream_root)
 
-    files, source_to_name, known_by_name = collect_graph(root)
+    root = root.resolve()
+    files, source_to_name, known_by_name = collect_graph(root, reuse)
+    owners = {root.name: "bridge"}
+    prefixes: dict[str, Path] = {}
+    if reuse:
+        records = (reuse / "native-dependency-manifest.txt").read_text(encoding="utf-8")
+        for name, formula, digest in re.findall(
+            r"^bundle: (.+)\nsource: (.+)\nsize: \d+\nsha256: ([0-9a-f]{64})$", records, re.MULTILINE
+        ):
+            if name != root.name and name in known_by_name:
+                if sha256_file(known_by_name[name]) != digest:
+                    raise PackagingError(f"재사용 의존성 해시 불일치: {name}")
+                owners[name] = formula
+        if owners.keys() != known_by_name.keys():
+            raise PackagingError("기존 매니페스트에 없는 의존성이 있습니다.")
+    else:
+        for source in files:
+            if source != root:
+                owner = formula_prefix(source)
+                if owner is None:
+                    raise PackagingError(f"라이선스 출처를 확인할 수 없습니다: {source}")
+                owners[source.name] = owner[0]
+                prefixes[owner[0]] = owner[1]
     destination.mkdir(parents=True, exist_ok=True)
     manifest = destination / "native-dependency-manifest.txt"
 
@@ -579,9 +603,10 @@ def package(root: Path, destination: Path, upstream_root: Path) -> None:
         for source in files:
             shutil.copy2(source, stage / source_to_name[source])
             (stage / source_to_name[source]).chmod(0o755)
-        relink_stage(stage, files, source_to_name, known_by_name, root.resolve())
+        relink_stage(stage, [root] if reuse else files, source_to_name, known_by_name, root)
         validate_stage(stage, files, source_to_name)
-        write_licenses(stage, files, upstream_root)
+        licenses = write_licenses(stage, prefixes, upstream_root, reuse, owners)
+        write_manifest(stage, files, source_to_name, licenses, upstream_root, owners)
         clean_old_bundle(destination, manifest, root.name)
         copy_stage(stage, destination, files, source_to_name, root.name)
         target_licenses = destination / "ThirdPartyLicenses"
@@ -594,7 +619,7 @@ def package(root: Path, destination: Path, upstream_root: Path) -> None:
         for name, source in staged_licenses.items():
             shutil.copy2(source, target_licenses / name)
         shutil.copy2(stage / "THIRD_PARTY_LICENSES.txt", destination / "THIRD_PARTY_LICENSES.txt")
-        write_manifest(destination, files, source_to_name, sorted(target_licenses.glob("*.txt")), upstream_root)
+        shutil.copy2(stage / manifest.name, manifest)
 
     print(f"[Package] {len(files)} arm64 dylib(s), {sum((destination / source_to_name[item]).stat().st_size for item in files)} bytes")
     print(f"[Package] Unity plugin: {destination}")
@@ -606,6 +631,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifact", type=Path, required=True)
     parser.add_argument("--destination", type=Path)
+    parser.add_argument("--reuse-bundle", type=Path)
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--record-build-inputs", action="store_true")
     args = parser.parse_args()
@@ -615,7 +641,7 @@ def main() -> int:
             return 0
         if args.destination is None:
             parser.error("--destination is required unless --record-build-inputs is used")
-        package(args.artifact, args.destination, args.upstream)
+        package(args.artifact, args.destination, args.upstream, args.reuse_bundle)
     except (OSError, PackagingError, subprocess.CalledProcessError) as error:
         print(f"[Error] {error}", file=sys.stderr)
         return 1

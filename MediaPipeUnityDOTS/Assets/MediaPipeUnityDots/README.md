@@ -1,6 +1,6 @@
 # MediaPipe Unity DOTS
 
-UPM 패키지 `com.natura-aurum.mediapipe-unity-dots`, 버전 `0.1.0`. Unity `6000.7.1f1`(6.7 LTS) Editor와 macOS Player에서 검증했으며, 최소 버전은 `6000.6`입니다. **정식 지원 플랫폼은 macOS Apple Silicon뿐입니다**(macOS 26.0 이상, arm64, CPU 추론).
+UPM 패키지 `com.natura-aurum.mediapipe-unity-dots`, 버전 `0.1.0`. Unity 기준 버전은 `6000.7.1f1`(6.7 LTS), 최소 버전은 `6000.6`입니다. **정식 지원 플랫폼은 macOS Apple Silicon뿐입니다**(macOS 26.0 이상, arm64, CPU 추론). macOS 번들은 MediaPipe `v1.5.0`, 실험 지원인 Windows DLL은 `v1.0.0`을 사용합니다. macOS 26.0은 바이너리 기준이며 `v1.5.0`의 macOS 26 실행은 미검증입니다.
 
 Windows x64(CPU 추론)용 DLL도 동봉하지만 **실험적 제공이며 정식 지원 대상이 아닙니다.** Windows 11의 Editor와 Mono Player에서 4종 검출은 확인했고, 실제 웹캠과 별도 PC는 검증하지 않았습니다. Visual C++ 2015–2022 x64 재배포 패키지가 필요하며, 앱을 배포할 때도 함께 안내해야 합니다. 모바일·WebGL·Intel Mac·IL2CPP 지원을 표방하지 않습니다.
 

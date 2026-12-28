@@ -3,7 +3,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 NATIVE_DIR="$(dirname "$SCRIPT_DIR")"
 UPSTREAM_MP="$NATIVE_DIR/Upstream/mediapipe"
-EXPECTED_MEDIAPIPE_COMMIT="6d31f1ebc3284db74d211d62bdc4f0a0c29ea120"
+EXPECTED_MEDIAPIPE_COMMIT="e8d09278e6b868635011a1c95f2863772be20606"
 
 BAZEL_CMD="bazelisk"
 if ! command -v "$BAZEL_CMD" >/dev/null 2>&1; then
@@ -11,7 +11,7 @@ if ! command -v "$BAZEL_CMD" >/dev/null 2>&1; then
     exit 1
 fi
 
-# MediaPipe v1.0.0은 MODULE.bazel에서 python 3.11 toolchain을 사용한다.
+# MediaPipe v1.5.0은 MODULE.bazel에서 python 3.11 toolchain을 사용한다.
 # 로컬 기본 python3가 3.14여도 hermetic Python은 3.11로 고정한다.
 : "${HERMETIC_PYTHON_VERSION:=3.11}"
 export HERMETIC_PYTHON_VERSION
@@ -88,127 +88,6 @@ if [ -z "$ACTUAL_BAZEL_VERSION" ] || [ "$ACTUAL_BAZEL_VERSION" != "$EXPECTED_BAZ
     exit 1
 fi
 echo "[Build] Using bazelisk -> Bazel $ACTUAL_BAZEL_VERSION"
-
-# --- macOS 26+ 호환: Bazel 6 toolchain 바이너리에 LC_UUID 주입 ---
-fix_bazel_toolchain_uuid() {
-    local BAZEL_OUTPUT
-    BAZEL_OUTPUT="$("$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" info output_base 2>/dev/null || true)"
-    if [ -z "$BAZEL_OUTPUT" ]; then
-        return
-    fi
-
-    local CC_DIR="$BAZEL_OUTPUT/external/local_config_cc"
-    local WRAPPED="$CC_DIR/wrapped_clang"
-    local LIBTOOL="$CC_DIR/libtool_check_unique"
-
-    if [ -f "$WRAPPED" ] && ! otool -l "$WRAPPED" 2>/dev/null | grep -q "LC_UUID"; then
-        local INSTALL_DIR
-        INSTALL_DIR="$("$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" info install_base 2>/dev/null || true)"
-        local WRAPPED_SRC="$INSTALL_DIR/embedded_tools/tools/osx/crosstool/wrapped_clang.cc"
-        local LIBTOOL_SRC="$INSTALL_DIR/embedded_tools/tools/objc/libtool_check_unique.cc"
-
-        if [ -f "$WRAPPED_SRC" ]; then
-            echo "[Fix] wrapped_clang: LC_UUID 주입"
-            clang++ -std=c++17 -stdlib=libc++ -lc++ -O2 -Wl,-random_uuid \
-                -o "$WRAPPED" "$WRAPPED_SRC" 2>/dev/null
-        fi
-        if [ -f "$LIBTOOL_SRC" ]; then
-            echo "[Fix] libtool_check_unique: LC_UUID 주입"
-            clang++ -std=c++17 -stdlib=libc++ -lc++ -O2 -Wl,-random_uuid \
-                -o "$LIBTOOL" "$LIBTOOL_SRC" 2>/dev/null
-        fi
-    fi
-}
-
-# --- macOS 26+ 호환: vendored zlib fdopen 매크로 충돌 수정 ---
-fix_zlib_fdopen() {
-    local BAZEL_OUTPUT
-    BAZEL_OUTPUT="$("$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" info output_base 2>/dev/null || true)"
-    if [ -z "$BAZEL_OUTPUT" ]; then
-        return
-    fi
-
-    local ZUTIL="$BAZEL_OUTPUT/external/zlib/zutil.h"
-    if [ ! -f "$ZUTIL" ]; then
-        return
-    fi
-
-    python3 - "$ZUTIL" <<'PY'
-from pathlib import Path
-import sys
-
-path = Path(sys.argv[1])
-text = path.read_text()
-
-original = """#if defined(MACOS) || defined(TARGET_OS_MAC)
-#  define OS_CODE  7
-#  ifndef Z_SOLO
-#    if defined(__MWERKS__) && __dest_os != __be_os && __dest_os != __win32_os
-#      include <unix.h> /* for fdopen */
-#    else
-#      ifndef fdopen
-#        define fdopen(fd,mode) NULL /* No fdopen() */
-#      endif
-#    endif
-#  endif
-#endif
-"""
-
-broken = """#if defined(MACOS) || defined(TARGET_OS_MAC)
-#  define OS_CODE  7
-#  ifndef Z_SOLO
-#    if defined(__MWERKS__) && __dest_os != __be_os && __dest_os != __win32_os
-#      include <unix.h> /* for fdopen */
-#      endif
-#    endif
-#  endif
-#endif
-"""
-
-replacement = """#if defined(MACOS) || defined(TARGET_OS_MAC)
-#  define OS_CODE  7
-#  ifndef Z_SOLO
-#    if defined(__MWERKS__) && __dest_os != __be_os && __dest_os != __win32_os
-#      include <unix.h> /* for fdopen */
-#    endif
-#  endif
-#endif
-"""
-
-if original in text:
-    path.write_text(text.replace(original, replacement, 1))
-    print("[Fix] zlib zutil.h: fdopen 매크로 제거 (SDK 26+ 호환)")
-elif broken in text:
-    path.write_text(text.replace(broken, replacement, 1))
-    print("[Fix] zlib zutil.h: 깨진 fdopen 블록 복구")
-else:
-    print("[Skip] zlib zutil.h: 대상 블록 없음")
-PY
-}
-
-# --- XNNPACK SME 오타 교정: sme=false 분기가 존재하지 않는 SRM 매크로를 내보내 빌드가 깨짐 ---
-fix_xnnpack_sme_typo() {
-    local BAZEL_OUTPUT
-    BAZEL_OUTPUT="$("$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" info output_base 2>/dev/null || true)"
-    if [ -z "$BAZEL_OUTPUT" ]; then
-        return
-    fi
-
-    local BUILD_DEFS="$BAZEL_OUTPUT/external/XNNPACK/build_defs.bzl"
-    if [ -f "$BUILD_DEFS" ] && grep -q "XNN_ENABLE_SRM_SME" "$BUILD_DEFS"; then
-        echo "[Fix] XNNPACK build_defs.bzl: SME 오타 교정"
-        sed -i '' 's/XNN_ENABLE_SRM_SME/XNN_ENABLE_ARM_SME/g' "$BUILD_DEFS"
-    fi
-}
-
-# fetch → toolchain 바이너리 생성 → 패치
-echo "[Build] Fetching dependencies..."
-"$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" fetch "${BAZEL_FETCH_FLAGS[@]}" \
-    //mediapipe/mpud_bridge:libmpud_bridge.dylib 2>/dev/null || true
-
-fix_bazel_toolchain_uuid
-fix_zlib_fdopen
-fix_xnnpack_sme_typo
 
 echo "[Build] Building libmpud_bridge.dylib..."
 "$BAZEL_CMD" "${BAZEL_STARTUP_FLAGS[@]}" build "${BAZEL_FETCH_FLAGS[@]}" -c opt \
