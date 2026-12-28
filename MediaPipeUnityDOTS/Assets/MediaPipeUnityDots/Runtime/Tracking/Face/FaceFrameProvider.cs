@@ -11,7 +11,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 {
     /// <summary>
     /// 공유 웹캠 픽셀을 얼굴 트래커에 제출하고 결과를 ECS에 푸시하는 런타임 프로바이더.
-    /// WebcamFrameProvider.Update 이후에 동작하므로 LateUpdate에서 소비한다.
+    /// SimulationSystemGroup이 실행되기 전에 완료 결과를 게시한다.
     /// </summary>
     public sealed class FaceFrameProvider : MonoBehaviour, IPointSource
     {
@@ -44,6 +44,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private World _ecsWorld;
         private Entity _singletonEntity;
         private long _submitCount;
+        private bool _retrySubmit;
         private long _lastCopiedTimestamp;
         private bool _hasLoggedOwnershipConflict;
         private bool _pendingResetSnapshotPush;
@@ -74,9 +75,27 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        private void LateUpdate()
+        private void Update()
         {
+            _retrySubmit = false;
             if (_service == null)
+            {
+                return;
+            }
+
+            if (_ecsWorld != World.DefaultGameObjectInjectionWorld || _ecsWorld is { IsCreated: false })
+            {
+                if (_ecsWorld != null)
+                {
+                    WriteResetStateIfPossible();
+                    _service.ResetTracker();
+                    _lastCopiedTimestamp = 0;
+                }
+
+                TryGetEntityManager(out _);
+            }
+
+            if (_ecsWorld == null)
             {
                 return;
             }
@@ -114,8 +133,19 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 }
             }
 
-            // 완료 수신은 픽셀·해상도 가드보다 먼저 수행한다.
+            _retrySubmit = resultStatus == TrackingResultStatus.Waiting;
             if (_service.TrySubmitLatest(_webcamSource))
+            {
+                _retrySubmit = false;
+                _submitCount++;
+            }
+        }
+
+        // Update와 LateUpdate 사이에 추론이 끝나면 같은 캡처를 다시 제출할 수 있다.
+        private void LateUpdate()
+        {
+            if (_retrySubmit && _service != null && _ecsWorld is { IsCreated: true }
+                && _ecsWorld == World.DefaultGameObjectInjectionWorld && _service.TrySubmitLatest(_webcamSource, lateRetry: true))
             {
                 _submitCount++;
             }
@@ -187,6 +217,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
 
             _service.ResetTracker();
+            _retrySubmit = false;
             _webcamSource.BumpCaptureEpoch();
             _pendingResetSnapshotPush = true;
             _lastCopiedTimestamp = 0;

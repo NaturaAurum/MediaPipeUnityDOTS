@@ -3,9 +3,14 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using MediaPipeUnityDots.Runtime.Ecs;
 using MediaPipeUnityDots.Runtime.Interop;
 using MediaPipeUnityDots.Runtime.Tracking;
 using NUnit.Framework;
+using Unity.Collections;
+using Unity.Entities;
+using Unity.Mathematics;
+using Unity.Transforms;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -355,10 +360,177 @@ namespace MediaPipeUnityDots.Tests.EditMode
             AssertZero(holisticHand);
         }
 
-        private static void WaitForCompleted(HolisticTrackingService service, int expected)
+        [TestCase(typeof(HandFrameProvider), LandmarkTracker.Hand, false)]
+        [TestCase(typeof(HandFrameProvider), LandmarkTracker.Hand, true)]
+        [TestCase(typeof(FaceFrameProvider), LandmarkTracker.Face, false)]
+        [TestCase(typeof(FaceFrameProvider), LandmarkTracker.Face, true)]
+        [TestCase(typeof(PoseFrameProvider), LandmarkTracker.Pose, false)]
+        [TestCase(typeof(PoseFrameProvider), LandmarkTracker.Pose, true)]
+        [TestCase(typeof(HolisticFrameProvider), LandmarkTracker.Hand, false)]
+        [TestCase(typeof(HolisticFrameProvider), LandmarkTracker.Hand, true)]
+        public void Provider_PublishesBeforeSimulationAndKeepsSubmissionFrame(Type type, LandmarkTracker tracker, bool replaceWorld)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            var worker = typeof(HolisticTrackingService).GetField("_worker", flags).GetValue(service);
+            using var original = new World("Original");
+            using var replacement = new World("Replacement");
+            var previous = World.DefaultGameObjectInjectionWorld;
+            var owner = new GameObject("Synthetic", typeof(WebcamFrameProvider), type);
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            try
+            {
+                World.DefaultGameObjectInjectionWorld = original;
+                Assert.IsTrue(owner.TryGetComponent(type, out var provider));
+                Assert.IsTrue(owner.TryGetComponent<WebcamFrameProvider>(out var camera));
+                var frame = 1;
+                camera.FrameIndex = () => frame;
+                camera.ReadMetadata = () => (frame <= 2, 1, 1, false);
+                camera.ReadPixels = pixels => pixels;
+                var cameraUpdate = typeof(WebcamFrameProvider).GetMethod("Update", flags);
+                void Invoke(string method) => type.GetMethod(method, flags | BindingFlags.Public).Invoke(provider, null);
+                void Set(string field, object value) => type.GetField(field, flags).SetValue(provider, value);
+                var service = CreateService(type, item =>
+                {
+                    if (item.Stamp.CaptureId == 1)
+                    {
+                        entered.Set();
+                        release.Wait(WaitTimeoutMs);
+                    }
+                });
+                Set("_service", service);
+                Set("_webcamSource", camera);
+                foreach (var field in type.GetFields(flags))
+                {
+                    if (field.FieldType == typeof(MpudNormalizedLandmark[]))
+                        field.SetValue(provider, new MpudNormalizedLandmark[MpudFaceResult.LandmarksPerFace]);
+                }
+                if (type == typeof(FaceFrameProvider))
+                    Set("_blendshapeCopyBuffer", new float[MpudFaceResult.BlendshapesPerFace]);
+
+                Invoke("Update");
+                cameraUpdate.Invoke(camera, null);
+                Assert.IsTrue(entered.Wait(WaitTimeoutMs));
+                Assert.AreEqual(1, camera.LatestCaptureId);
+                Invoke("LateUpdate");
+                frame++;
+                cameraUpdate.Invoke(camera, null);
+                Invoke("Update");
+                Assert.AreEqual(2, camera.LatestCaptureId);
+                var buffered = type == typeof(HolisticFrameProvider);
+                var submitted = type.GetField("_submitCount", flags);
+                Assert.AreEqual(buffered ? 2 : 1, submitted.GetValue(provider));
+                release.Set();
+                WaitForCompleted(service, buffered ? 2 : 1);
+                Invoke("LateUpdate");
+                Assert.AreEqual(2, submitted.GetValue(provider));
+                WaitForCompleted(service, 2);
+
+                frame++;
+                Invoke("Update");
+                var manager = original.EntityManager;
+                var mapping = manager.CreateEntity(typeof(LandmarkOverlayMapping));
+                manager.SetComponentData(mapping, new LandmarkOverlayMapping
+                {
+                    IsValid = 1,
+                    UvScaleX = 1,
+                    UvScaleY = 1,
+                    Origin = new float3(0, 0, 5),
+                    AxisX = new float3(2, 0, 0),
+                    AxisY = new float3(0, 2, 0),
+                    Forward = new float3(0, 0, -1),
+                    CameraPosition = new float3(0, 0, 10),
+                });
+                var point = manager.CreateEntity(typeof(LandmarkPoint), typeof(LocalTransform), typeof(LandmarkDepthCorrection));
+                manager.SetComponentData(point, new LandmarkPoint { Tracker = tracker });
+                var group = original.GetOrCreateSystemManaged<SimulationSystemGroup>();
+                group.AddSystemToUpdateList(original.GetOrCreateSystem<LandmarkRenderSystem>());
+                group.AddSystemToUpdateList(original.GetOrCreateSystem<LandmarkFilterSystem>());
+                group.SortSystems();
+                group.Update();
+                using var query = manager.CreateEntityQuery(typeof(FilteredLandmarkStatus));
+                using var outputs = query.ToComponentDataArray<FilteredLandmarkStatus>(Allocator.Temp);
+                var matched = false;
+                foreach (var output in outputs)
+                {
+                    if (output.Tracker != tracker) continue;
+                    Assert.AreEqual(1, output.CaptureId);
+                    Assert.AreEqual(1, output.IsValid);
+                    matched = true;
+                }
+                Assert.IsTrue(matched);
+                Assert.Greater(manager.GetComponentData<LocalTransform>(point).Scale, 0f);
+
+                // 두 번째 완료가 남은 상태에서 세대를 바꾼다.
+                if (replaceWorld)
+                    World.DefaultGameObjectInjectionWorld = replacement;
+                else
+                    Invoke("ResetTracker");
+                frame++;
+                Invoke("Update");
+                Assert.AreEqual(TrackingResultStatus.Reset, service.GetType().GetProperty("LatestStatus").GetValue(service));
+                group.Update();
+                Assert.Zero(manager.GetComponentData<LocalTransform>(point).Scale);
+                if (replaceWorld)
+                {
+                    var filter = replacement.GetOrCreateSystem<LandmarkFilterSystem>();
+                    filter.Update(replacement.Unmanaged);
+                    using var next = replacement.EntityManager.CreateEntityQuery(typeof(FilteredLandmarkStatus));
+                    using var statuses = next.ToComponentDataArray<FilteredLandmarkStatus>(Allocator.Temp);
+                    foreach (var status in statuses) Assert.Zero(status.IsValid);
+                }
+            }
+            finally
+            {
+                release.Set();
+                UnityEngine.Object.DestroyImmediate(owner);
+                World.DefaultGameObjectInjectionWorld = previous;
+            }
+        }
+
+        private static IDisposable CreateService(Type type, Action<TrackerWorkItem> invoke)
+        {
+            if (type == typeof(HandFrameProvider))
+                return new HandTrackingService(new ResultBody<MpudHandResult>(invoke,
+                    (long timestamp, out MpudHandResult result) => result = HandResult(timestamp, 1, 21, 0.2f)));
+            if (type == typeof(FaceFrameProvider))
+                return new FaceTrackingService(new ResultBody<MpudFaceResult>(invoke,
+                    (long timestamp, out MpudFaceResult result) => FaceResult(timestamp, out result, MpudFaceResult.LandmarksPerFace)));
+            if (type == typeof(PoseFrameProvider))
+                return new PoseTrackingService(new ResultBody<MpudPoseResult>(invoke,
+                    (long timestamp, out MpudPoseResult result) => PoseResult(timestamp, out result, MpudPoseResult.LandmarksPerPose)));
+            return new HolisticTrackingService(new ResultBody<MpudHolisticResult>(invoke,
+                (long timestamp, out MpudHolisticResult result) => HolisticResult(timestamp, out result, MpudHolisticResult.HandLandmarks)));
+        }
+
+        private sealed class ResultBody<T> : ITrackerWorkerBody<T> where T : unmanaged
+        {
+            public delegate void FillResult(long timestamp, out T result);
+            private readonly Action<TrackerWorkItem> _invoke;
+            private readonly FillResult _fill;
+
+            public ResultBody(Action<TrackerWorkItem> invoke, FillResult fill)
+            {
+                _invoke = invoke;
+                _fill = fill;
+            }
+
+            public bool Invoke(in TrackerWorkItem item, out T completed, out string error)
+            {
+                _invoke(item);
+                _fill(item.SubmitTimestampUs, out completed);
+                error = null;
+                return true;
+            }
+
+            public void Create() { }
+            public void ResetBody() { }
+            public void Destroy() { }
+        }
+
+        private static void WaitForCompleted(object service, int expected)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var worker = service.GetType().GetField("_worker", flags).GetValue(service);
             var gate = worker.GetType().GetField("_gate", flags).GetValue(worker);
             var count = worker.GetType().GetField("_count", flags);
             Assert.IsTrue(SpinWait.SpinUntil(() =>
@@ -521,6 +693,67 @@ namespace MediaPipeUnityDots.Tests.EditMode
         }
 
         [Test]
+        public void Holistic_LateRetry_PreservesThreeCompletedResultsInSubmissionOrder()
+        {
+            using var first = new ManualResetEventSlim();
+            using var second = new ManualResetEventSlim();
+            using var releaseFirst = new ManualResetEventSlim();
+            using var releaseSecond = new ManualResetEventSlim();
+            var body = new HolisticBody();
+            body.OnInvoke = item =>
+            {
+                if (item.Stamp.CaptureId == 1)
+                {
+                    first.Set();
+                    releaseFirst.Wait();
+                }
+                else if (item.Stamp.CaptureId == 2)
+                {
+                    second.Set();
+                    releaseSecond.Wait();
+                }
+            };
+
+            using var service = new HolisticTrackingService(body);
+            var owner = new GameObject("Synthetic", typeof(WebcamFrameProvider));
+            try
+            {
+                Assert.IsTrue(owner.TryGetComponent<WebcamFrameProvider>(out var camera));
+                camera.ReadPixels = pixels => pixels;
+                camera.RecordCapture(1, 1, false);
+                Assert.IsTrue(service.TrySubmitLatest(camera));
+                Assert.IsTrue(first.Wait(WaitTimeoutMs));
+                camera.RecordCapture(1, 1, false);
+                Assert.IsTrue(service.TrySubmitLatest(camera));
+                camera.RecordCapture(1, 1, false);
+                Assert.AreEqual(TrackingResultStatus.Waiting, service.Poll());
+                Assert.IsFalse(service.TrySubmitLatest(camera));
+
+                releaseFirst.Set();
+                Assert.IsTrue(second.Wait(WaitTimeoutMs));
+                // 새 워커의 첫 완료는 비교 기준만 설정하므로 대기 시간과 무관하게 사전 접수가 가능하다.
+                WaitForCompleted(service, 1);
+                Assert.IsTrue(service.TrySubmitLatest(camera, lateRetry: true));
+                releaseSecond.Set();
+
+                WaitForCompleted(service, 3);
+                for (var id = 1; id <= 3; id++)
+                {
+                    Assert.AreEqual(TrackingResultStatus.Success, service.Poll(), service.LatestError);
+                    Assert.AreEqual(id, service.LatestCaptureId);
+                    Assert.IsNull(service.LatestError);
+                }
+                Assert.AreEqual(TrackingResultStatus.Waiting, service.Poll());
+            }
+            finally
+            {
+                releaseFirst.Set();
+                releaseSecond.Set();
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
+        [Test]
         public void Holistic_WorldReplacementDiscardsBothInputsAndDisableClosesService()
         {
             using var original = new Unity.Entities.World("Original");
@@ -553,7 +786,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 Assert.IsTrue(entered.Wait(WaitTimeoutMs));
                 Assert.IsTrue(Submit(2));
                 Unity.Entities.World.DefaultGameObjectInjectionWorld = replacement;
-                type.GetMethod("LateUpdate", flags).Invoke(provider, null);
+                type.GetMethod("Update", flags).Invoke(provider, null);
                 Assert.AreEqual(TrackingResultStatus.Reset, service.LatestStatus);
                 release.Set();
                 Assert.IsTrue(SpinWait.SpinUntil(() => Submit(3), WaitTimeoutMs));
@@ -622,7 +855,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
             return result;
         }
 
-        private static void FaceResult(long timestampUs, out MpudFaceResult result)
+        private static void FaceResult(long timestampUs, out MpudFaceResult result, int count = 1)
         {
             result = default;
             Fill(ref result, pointer =>
@@ -630,7 +863,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 WriteInt32(pointer, typeof(MpudFaceResult), "faceCount", 1);
                 WriteInt64(pointer, typeof(MpudFaceResult), "timestampUs", timestampUs);
                 var data = Offset(typeof(MpudFaceResult), "faceData");
-                Marshal.WriteInt32(pointer, data, 1);
+                Marshal.WriteInt32(pointer, data, count);
                 WriteLandmark(pointer, data + 4, 0.1f);
                 var blendshapeCount = data + 4 + 478 * 5 * sizeof(float);
                 Marshal.WriteInt32(pointer, blendshapeCount, 1);
@@ -638,7 +871,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
             });
         }
 
-        private static void PoseResult(long timestampUs, out MpudPoseResult result)
+        private static void PoseResult(long timestampUs, out MpudPoseResult result, int count = 1)
         {
             result = default;
             Fill(ref result, pointer =>
@@ -646,21 +879,21 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 WriteInt32(pointer, typeof(MpudPoseResult), "poseCount", 1);
                 WriteInt64(pointer, typeof(MpudPoseResult), "timestampUs", timestampUs);
                 var data = Offset(typeof(MpudPoseResult), "poseData");
-                Marshal.WriteInt32(pointer, data, 1);
+                Marshal.WriteInt32(pointer, data, count);
                 WriteLandmark(pointer, data + 4, 0.2f);
                 WriteLandmark(pointer, data + 4 + 33 * 5 * sizeof(float), 0.4f);
             });
         }
 
-        private static void HolisticResult(long timestampUs, out MpudHolisticResult result)
+        private static void HolisticResult(long timestampUs, out MpudHolisticResult result, int handCount = 1)
         {
             result = default;
             Fill(ref result, pointer =>
             {
                 WriteInt32(pointer, typeof(MpudHolisticResult), "faceLandmarkCount", 1);
                 WriteInt32(pointer, typeof(MpudHolisticResult), "poseLandmarkCount", 1);
-                WriteInt32(pointer, typeof(MpudHolisticResult), "leftHandLandmarkCount", 1);
-                WriteInt32(pointer, typeof(MpudHolisticResult), "rightHandLandmarkCount", 1);
+                WriteInt32(pointer, typeof(MpudHolisticResult), "leftHandLandmarkCount", handCount);
+                WriteInt32(pointer, typeof(MpudHolisticResult), "rightHandLandmarkCount", handCount);
                 WriteInt64(pointer, typeof(MpudHolisticResult), "timestampUs", timestampUs);
                 var data = Offset(typeof(MpudHolisticResult), "landmarkData");
                 WriteLandmark(pointer, data, 0.3f);

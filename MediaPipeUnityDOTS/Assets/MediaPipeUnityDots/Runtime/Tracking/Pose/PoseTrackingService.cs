@@ -56,6 +56,15 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             _latestMetadata = TrackingResultMetadata.Empty(_latestStatus);
         }
 
+        internal PoseTrackingService(ITrackerWorkerBody<MpudPoseResult> body)
+        {
+            _snapshot = new PoseTrackingSnapshot();
+            _timestampGenerator = new MonotonicTimestampGenerator();
+            _worker = new TrackerWorker<MpudPoseResult>("PoseTracker.Test", body);
+            _latestStatus = TrackingResultStatus.Waiting;
+            _latestMetadata = TrackingResultMetadata.Empty(_latestStatus);
+        }
+
         public bool LatestIsValid => _snapshot.IsValid;
 
         public TrackingResultStatus LatestStatus => _latestStatus;
@@ -88,11 +97,14 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         /// 호출자 픽셀은 워커 소유 슬롯에 복사한다.
         /// </summary>
         public bool TrySubmit(Color32[] pixels, int width, int height, bool flipVertically, CaptureStamp stamp)
+            => TrySubmit(pixels, width, height, flipVertically, stamp, false);
+
+        private bool TrySubmit(Color32[] pixels, int width, int height, bool flipVertically, CaptureStamp stamp, bool lateRetry)
         {
             ThrowIfDisposed();
 
             // IsAccepting 확인 전에는 호출자 버퍼를 읽거나 복사하지 않는다.
-            if (!_worker.IsAccepting)
+            if (!_worker.CanSubmit(lateRetry))
             {
                 return false;
             }
@@ -140,7 +152,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 SubmitTimestampUs = submitTimestampUs,
             };
 
-            if (!_worker.TrySubmit(in item))
+            if (!_worker.TrySubmit(in item, lateRetry))
             {
                 _submitGate.Reset();
                 return false;
@@ -389,12 +401,12 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        internal bool TrySubmitLatest(WebcamFrameProvider source)
+        internal bool TrySubmitLatest(WebcamFrameProvider source, bool lateRetry = false)
         {
             var stamp = source.LatestStamp;
-            return _submitGate.CanOffer(stamp) && _worker.IsAccepting
+            return _submitGate.CanOffer(stamp) && _worker.CanSubmit(lateRetry)
                 && source.LatestPixels is { } pixels
-                && TrySubmit(pixels, source.LatestPixelWidth, source.LatestPixelHeight, source.LatestFlipVertically, stamp);
+                && TrySubmit(pixels, source.LatestPixelWidth, source.LatestPixelHeight, source.LatestFlipVertically, stamp, lateRetry);
         }
 
         private void ThrowIfDisposed()

@@ -10,7 +10,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 {
     /// <summary>
     /// 공유 웹캠 픽셀을 손 트래커에 제출하고 결과를 ECS에 푸시하는 런타임 프로바이더.
-    /// WebcamFrameProvider.Update 이후에 동작하므로 LateUpdate에서 소비한다.
+    /// SimulationSystemGroup이 실행되기 전에 완료 결과를 게시한다.
     /// </summary>
     public sealed class HandFrameProvider : MonoBehaviour, IPointSource
     {
@@ -44,6 +44,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private bool _pendingResetSnapshotPush;
         private bool _hasLoggedOwnershipConflict;
         private long _submitCount;
+        private bool _retrySubmit;
         private long _lastCopiedTimestamp;
 
         private void OnEnable()
@@ -71,9 +72,27 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        private void LateUpdate()
+        private void Update()
         {
+            _retrySubmit = false;
             if (_service == null)
+            {
+                return;
+            }
+
+            if (_ecsWorld != World.DefaultGameObjectInjectionWorld || _ecsWorld is { IsCreated: false })
+            {
+                if (_ecsWorld != null)
+                {
+                    WriteResetStateIfPossible();
+                    _service.ResetTracker();
+                    _lastCopiedTimestamp = 0;
+                }
+
+                TryGetEntityManager(out _);
+            }
+
+            if (_ecsWorld == null)
             {
                 return;
             }
@@ -117,13 +136,26 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     _lastCopiedTimestamp = _service.LatestTimestampUs;
                 }
             }
+
+            _retrySubmit = resultStatus == TrackingResultStatus.Waiting;
             if (_service.TrySubmitLatest(_webcamSource))
             {
+                _retrySubmit = false;
                 _submitCount++;
                 if (ShouldLogSubmit())
                 {
                     MpudLog.Log($"[MPUD] Submit #{_submitCount}, ts={_service.LatestTimestampUs}");
                 }
+            }
+        }
+
+        // Update와 LateUpdate 사이에 추론이 끝나면 같은 캡처를 다시 제출할 수 있다.
+        private void LateUpdate()
+        {
+            if (_retrySubmit && _service != null && _ecsWorld is { IsCreated: true }
+                && _ecsWorld == World.DefaultGameObjectInjectionWorld && _service.TrySubmitLatest(_webcamSource, lateRetry: true))
+            {
+                _submitCount++;
             }
         }
 
@@ -195,6 +227,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
 
             _service.ResetTracker();
+            _retrySubmit = false;
             _webcamSource.BumpCaptureEpoch();
             _pendingResetSnapshotPush = true;
             // reset-empty 상태는 ts=0을 유지해야 다음 poll 결과가 dedupe를 통과한다.
@@ -338,11 +371,12 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         private void WriteResetStateIfPossible()
         {
-            if (!TryGetEntityManager(out var entityManager))
+            if (_ecsWorld is not { IsCreated: true } || !_ecsWorld.EntityManager.Exists(_singletonEntity))
             {
                 return;
             }
 
+            var entityManager = _ecsWorld.EntityManager;
             var owner = OwnerRaw();
             if (!TrackingWriterOwnershipUtil.IsOwner(entityManager, _singletonEntity, owner))
             {

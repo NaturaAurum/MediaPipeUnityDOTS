@@ -13,7 +13,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
     /// 단일 holistic 추론으로 얼굴/포즈/양손을 기존 ECS 싱글턴에 푸시하는 런타임 프로바이더.
     /// 같은 스트림에 작성자가 둘 있으면 먼저 획득한 쪽만 쓰고, 다른 쪽은 경고를 남기고 건너뛴다.
     /// 개별 트래커 프로바이더와 동시 실행하면 같은 싱글턴에 쓰므로 비교 시에는 한쪽을 끈다.
-    /// WebcamFrameProvider.Update 이후에 동작하므로 LateUpdate에서 소비한다.
+    /// SimulationSystemGroup이 실행되기 전에 완료 결과를 게시한다.
     /// </summary>
     public sealed class HolisticFrameProvider : MonoBehaviour
     {
@@ -52,6 +52,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private bool _hasLoggedPoseOwnershipConflict;
         private bool _hasLoggedHandOwnershipConflict;
         private long _submitCount;
+        private bool _retrySubmit;
         private long _lastCopiedTimestamp;
 
         private void OnEnable()
@@ -80,8 +81,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
-        private void LateUpdate()
+        private void Update()
         {
+            _retrySubmit = false;
             if (_service == null)
             {
                 return;
@@ -129,8 +131,19 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 }
             }
 
-            // 카메라 입력이 없어도 완료 결과는 먼저 수신한다.
+            _retrySubmit = resultStatus == TrackingResultStatus.Waiting;
             if (_service.TrySubmitLatest(_webcamSource))
+            {
+                _retrySubmit = false;
+                _submitCount++;
+            }
+        }
+
+        // Update와 LateUpdate 사이에 추론이 끝나면 같은 캡처를 다시 제출할 수 있다.
+        private void LateUpdate()
+        {
+            if (_retrySubmit && _service != null && _ecsWorld is { IsCreated: true }
+                && _ecsWorld == World.DefaultGameObjectInjectionWorld && _service.TrySubmitLatest(_webcamSource, lateRetry: true))
             {
                 _submitCount++;
             }
@@ -202,6 +215,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
 
             _service.ResetTracker();
+            _retrySubmit = false;
             _webcamSource.BumpCaptureEpoch();
             _lastCopiedTimestamp = 0;
             if (TryGetEntityManager(out var entityManager))
