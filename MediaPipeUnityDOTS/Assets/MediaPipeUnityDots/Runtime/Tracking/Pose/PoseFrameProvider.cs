@@ -20,6 +20,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         [SerializeField]
         private WebcamFrameProvider _webcamSource;
         [SerializeField]
+        private bool _publishContinuity;
+        [SerializeField]
         private int _numPoses = 1;
         [SerializeField]
         private float _minDetectionConfidence = 0.5f;
@@ -269,6 +271,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     }
                 }
             }
+            TrackingContinuity.Poses(entityManager, _singletonEntity, _publishContinuity, _webcamSource.PixelHeightOverWidth);
         }
 
         private bool TryGetEntityManager(out EntityManager entityManager)

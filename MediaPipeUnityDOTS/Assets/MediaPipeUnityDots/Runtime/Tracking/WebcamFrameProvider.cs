@@ -58,6 +58,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
+        internal float PixelHeightOverWidth => _width > 0 ? (float)_height / _width : 0f;
+
         public int LatestPixelWidth
         {
             get { RefreshCapture(); return _width; }

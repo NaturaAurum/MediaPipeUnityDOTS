@@ -249,7 +249,8 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                         ref worldState.State,
                         in settings,
                         LandmarkFilterTracker.Hand,
-                        sourceStatus.TimestampUs);
+                        sourceStatus.TimestampUs,
+                        modelWorld: true);
                     imageState.ContinuityToken = continuityToken;
                     worldState.ContinuityToken = continuityToken;
                     states[imageStateIndex] = imageState;
@@ -439,7 +440,8 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                         ref worldState.State,
                         in settings,
                         LandmarkFilterTracker.Pose,
-                        sourceStatus.TimestampUs);
+                        sourceStatus.TimestampUs,
+                        modelWorld: true);
                     imageState.ContinuityToken = continuityToken;
                     worldState.ContinuityToken = continuityToken;
                     states[imageStateIndex] = imageState;
@@ -543,16 +545,18 @@ namespace MediaPipeUnityDots.Runtime.Ecs
             ref LandmarkFilterState state,
             in OneEuroFilterSettings settings,
             LandmarkFilterTracker tracker,
-            long timestampUs)
+            long timestampUs,
+            bool modelWorld = false)
         {
             var minCutoff = ResolveMinCutoff(in settings, tracker);
             var beta = ResolveBeta(in settings, tracker);
+            var scale = modelWorld ? OneEuroFilterSettings.WorldBetaScale(tracker) : 1f;
             return OneEuroFilter.Filter(
                 new float3(x, y, z),
                 ref state,
                 settings.Enabled,
                 new float3(minCutoff, minCutoff, math.max(settings.ZMinCutoff, 0.0001f)),
-                new float3(beta, beta, math.max(settings.ZBeta, 0f)),
+                new float3(beta, beta, math.max(settings.ZBeta, 0f)) * scale,
                 math.max(settings.DerivativeCutoffHz, 0.0001f),
                 timestampUs);
         }

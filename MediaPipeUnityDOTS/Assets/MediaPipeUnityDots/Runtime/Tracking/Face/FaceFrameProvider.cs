@@ -20,6 +20,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         [SerializeField]
         private WebcamFrameProvider _webcamSource;
         [SerializeField]
+        private bool _publishContinuity;
+        [SerializeField]
         private int _logIntervalFrames = 60;
         [SerializeField]
         private int _numFaces = 1;
@@ -286,6 +288,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     }
                 }
             }
+            TrackingContinuity.Faces(entityManager, _singletonEntity, _publishContinuity, _webcamSource.PixelHeightOverWidth);
         }
 
 

@@ -19,6 +19,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         [SerializeField]
         private WebcamFrameProvider _webcamSource;
         [SerializeField]
+        private bool _publishContinuity;
+        [SerializeField]
         private int _numHands = 2;
         [SerializeField]
         private int _logIntervalFrames = 60;
@@ -303,6 +305,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     }
                 }
             }
+            TrackingContinuity.Hands(entityManager, _singletonEntity, _publishContinuity, _webcamSource.PixelHeightOverWidth);
         }
 
         private bool TryGetEntityManager(out EntityManager entityManager)

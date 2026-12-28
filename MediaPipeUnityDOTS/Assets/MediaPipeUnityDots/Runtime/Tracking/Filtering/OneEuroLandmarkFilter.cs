@@ -19,12 +19,12 @@ namespace MediaPipeUnityDots.Runtime.Tracking.Filtering
         private bool _disposed;
 
         public OneEuroLandmarkFilter(
-            float minCutoffHz = 1f,
-            float beta = 0.007f,
+            float minCutoffHz = OneEuroFilterSettings.DefaultHandMinCutoff,
+            float beta = OneEuroFilterSettings.DefaultBeta,
             float derivativeCutoffHz = 1f,
             int enabled = 1,
-            float zMinCutoffHz = 0.3f,
-            float zBeta = 0.002f)
+            float zMinCutoffHz = OneEuroFilterSettings.DefaultZMinCutoff,
+            float zBeta = OneEuroFilterSettings.DefaultZBeta)
         {
             ValidateFinite(nameof(minCutoffHz), minCutoffHz);
             ValidateFinite(nameof(beta), beta);
@@ -66,6 +66,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking.Filtering
             }
 
             EnsureStateCapacity(input.Length);
+            var beta = context.Coordinate == LandmarkFilterCoordinate.ModelWorld
+                ? _beta * OneEuroFilterSettings.WorldBetaScale(context.Tracker)
+                : _beta;
             for (var i = 0; i < input.Length; i++)
             {
                 var source = input[i];
@@ -75,7 +78,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking.Filtering
                     ref state,
                     _enabled,
                     _minCutoffHz,
-                    _beta,
+                    beta,
                     _derivativeCutoffHz,
                     context.TimestampUs);
                 _states[i] = state;

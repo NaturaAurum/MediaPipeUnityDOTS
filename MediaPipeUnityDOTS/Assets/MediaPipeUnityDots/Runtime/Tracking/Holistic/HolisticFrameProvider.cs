@@ -21,6 +21,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         [SerializeField]
         private WebcamFrameProvider _webcamSource;
         [SerializeField]
+        private bool _publishContinuity;
+        [SerializeField]
         private float _minDetectionConfidence = 0.5f;
         [SerializeField]
         private float _minPresenceConfidence = 0.5f;
@@ -263,6 +265,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     };
                 }
 
+                TrackingContinuity.Faces(entityManager, _faceSingleton, _publishContinuity, _webcamSource.PixelHeightOverWidth);
                 return;
             }
 
@@ -342,6 +345,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 }
 
 
+                TrackingContinuity.Poses(entityManager, _poseSingleton, _publishContinuity, _webcamSource.PixelHeightOverWidth);
                 return;
             }
 
@@ -482,6 +486,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
 
             entityManager.SetComponentData(_handSingleton, status);
+            TrackingContinuity.Hands(entityManager, _handSingleton, _publishContinuity, _webcamSource.PixelHeightOverWidth);
         }
 
         private static void WriteHandSlot(

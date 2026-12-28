@@ -18,6 +18,9 @@
 
 ### 변경
 
+- One Euro 영상 XY 기본값(min cutoff Hz / beta)을 손 `0.3 / 60`, 얼굴·포즈 `0.1 / 60`, 공통 Z를 `0.1 / 40`으로 변경. 월드 XYZ beta에는 손 `0.61`, 포즈 `0.37`을 곱합니다. 인자 없는 `OneEuroLandmarkFilter`는 손 설정을 사용하며 Tracking Demo의 XY beta 범위는 0~100입니다.
+- Tracking Demo의 개별·Holistic 작성자가 화면비를 반영한 기준점 8개로 연속성을 판정합니다. 2px 잡음의 합성 입력에서 작은 손·얼굴의 정지 토큰 유지율이 각각 67.3%·53.9%에서 모두 100%로 올랐습니다(웹캠 실측 아님).
+
 - 데모 씬·UI·테마·프로필·설정을 선택형 `Samples~/TrackingDemo`로 이동. 원본 SampleScene 의존 없는 `Landmark API` 샘플 추가.
 - 코어와 샘플 테스트 어셈블리 분리. 실제 패널 연결 및 submit 이벤트로 UI 동작 검증.
 - 렌더러가 직접 반복 평활화하던 경로를 제거하고 별도 필터 결과를 소비하도록 변경.
