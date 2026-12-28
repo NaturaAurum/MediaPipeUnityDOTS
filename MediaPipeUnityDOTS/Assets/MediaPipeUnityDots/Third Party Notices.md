@@ -8,7 +8,7 @@
 
 | 구성 | 이번 번들의 출처 | 조건을 확인할 원문 |
 | --- | --- | --- |
-| MediaPipe | `google-ai-edge/mediapipe`, `6d31f1ebc3284db74d211d62bdc4f0a0c29ea120` (`v1.0.0`) | Apache-2.0, 동봉 MediaPipe LICENSE/NOTICE |
+| MediaPipe | `google-ai-edge/mediapipe`, `e8d09278e6b868635011a1c95f2863772be20606` (`v1.5.0`) | Apache-2.0, 동봉 MediaPipe LICENSE/NOTICE |
 | OpenCV core/imgproc/calib3d/features2d/flann | Homebrew `opencv@4` `4.14.0_6` | Apache-2.0 및 내부 third-party 고지, `opencv-4.txt` |
 | oneTBB | Homebrew `tbb` `2023.1.0` | Apache-2.0 및 LLVM exception 등 해당 원문, `tbb.txt` |
 | OpenBLAS | Homebrew `openblas` `0.3.34` | BSD 계열 원문, `openblas.txt` |
@@ -16,7 +16,7 @@
 | GCC runtime: libgcc_s, libgfortran, libquadmath | Homebrew `gcc` `16.2.0` | **GNU GPL/LGPL 및 해당 런타임 예외**, `gcc.txt`. 모든 라이브러리에 동일한 예외를 일괄 적용하지 않음 |
 | Homebrew 소스 레시피 | 실제 설치 prefix의 `.brew/*.rb` | BSD-2-Clause, `homebrew-recipes.txt` |
 
-브리지에 정적으로 들어간 C/C++ 의존성도 별도 대상입니다. 패키징 도구는 해당 Bazel `CcInfo` 의존 그래프에서 MediaPipe, TensorFlow/Lite·TSL·XLA, XNNPACK, KleidiAI, FP16, FXdiv, Abseil, Protobuf, FlatBuffers, Eigen, gflags, glog, cpuinfo, farmhash, fft2d, gemmlowp, pthreadpool, ruy, zlib의 라이선스/NOTICE를 수집합니다. `static-*.txt`에 원문이 있습니다. 저장소 단위 고지에는 이번 바이너리에 링크하지 않은 하위 구성의 고지가 함께 들어갈 수 있으며, 그 사실만으로 해당 하위 코드의 사용을 뜻하지 않습니다.
+브리지에 정적으로 들어간 C/C++ 의존성도 별도 대상입니다. 패키징 도구는 해당 Bazel `CcInfo` 의존 그래프에서 MediaPipe, TensorFlow·LiteRT·TSL·XLA, ML Drift, OpenCL Headers, SafeInt, stb, XNNPACK, KleidiAI, FP16, FXdiv, Abseil, Protobuf, FlatBuffers, Eigen, gflags, glog, cpuinfo, farmhash, fft2d, gemmlowp, pthreadpool, ruy, zlib의 라이선스/NOTICE를 수집합니다. `static-*.txt`에 원문이 있습니다. 저장소 단위 고지에는 이번 바이너리에 링크하지 않은 하위 구성의 고지가 함께 들어갈 수 있으며, 그 사실만으로 해당 하위 코드의 사용을 뜻하지 않습니다.
 
 저작권/라이선스/NOTICE를 바이너리와 함께 유지하세요. Apache/BSD/MIT, MPL, GNU 계열 조건은 서로 다릅니다. 이 번들을 하나의 MIT 전용 바이너리로 재표기하지 마세요. 시스템 프레임워크는 macOS가 제공하며 패키지에 복사하지 않습니다.
 

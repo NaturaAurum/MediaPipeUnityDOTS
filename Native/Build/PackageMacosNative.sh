@@ -10,4 +10,5 @@ UPSTREAM="$NATIVE_DIR/Upstream/mediapipe"
 exec python3 "$SCRIPT_DIR/PackageMacosNative.py" \
     --artifact "$ARTIFACT" \
     --destination "$DESTINATION" \
+    --reuse-bundle "${MPUD_MACOS_BUNDLE:-$DESTINATION}" \
     --upstream "$UPSTREAM"

@@ -4,11 +4,11 @@
 
 ## 빌드 기준
 
-- MediaPipe submodule: `v1.0.0`, `6d31f1ebc3284db74d211d62bdc4f0a0c29ea120`. `BuildMacosEditor.sh`가 다른 HEAD를 거부합니다.
-- Bazel: upstream `.bazelversion`의 `7.4.1`. `BuildMacosEditor.sh`가 다른 버전을 거부합니다.
+- MediaPipe submodule: `v1.5.0`, `e8d09278e6b868635011a1c95f2863772be20606`. `BuildMacosEditor.sh`가 다른 HEAD를 거부합니다.
+- Bazel: upstream `.bazelversion`의 `7.7.0`. `BuildMacosEditor.sh`가 다른 버전을 거부합니다.
 - 빌드 호스트: macOS Apple Silicon, Xcode/Command Line Tools, `python3`, `bazelisk`, Homebrew `opencv@4`.
 - MediaPipe의 hermetic Python은 `3.11`로 고정합니다. 로컬 기본 Python 버전과 구분합니다.
-- 현재 동봉 OpenCV는 `4.14.0_6`입니다. 정확한 의존 버전·소스 레시피는 생성된 `ThirdPartyLicenses`에 기록됩니다. `brew install`의 미래 최신 버전이 현재 번들과 같다고 가정하지 마세요.
+- 동봉 OpenCV는 `4.14.0_6`, libomp는 `23.1.0`입니다. 빌드 호스트에 설치된 버전과 다를 수 있습니다.
 
 ```bash
 git submodule update --init
@@ -20,7 +20,7 @@ Native/Build/CopyArtifactsToUnity.sh
 
 ## Windows x64 빌드
 
-동봉된 Windows DLL을 다시 만들 때만 필요합니다.
+실험 지원인 Windows 동봉 DLL은 macOS(`v1.5.0`)와 달리 MediaPipe `v1.0.0`(`6d31f1eb`)으로 빌드했습니다. 아래 명령은 현재 서브모듈을 사용하므로 기존 DLL을 재현하지 않습니다. Windows 매니페스트의 빌드 입력 해시는 DLL을 만들 당시의 기록이며 현재 공통 패치와 빌드 스크립트에는 일치하지 않습니다.
 
 - 필요 도구: Visual Studio 2022 C++ 워크로드, `bazelisk`, Git for Windows, OpenCV 4.10 공식 Windows 배포본(`C:\opencv\build`, 다른 경로는 `OPENCV_ROOT`로 지정)
 - 검증 환경: Windows 11, MSVC 14.44, Bazel 7.4.1, OpenCV 4.10.0. 의존성을 처음 컴파일할 때는 수십 분이 걸릴 수 있습니다.
@@ -54,18 +54,17 @@ MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/macOS/
     THIRD_PARTY_LICENSES.txt + ThirdPartyLicenses/
 ```
 
-빌드 중간 산출물은 Git에서 제외하고, **패키지 내 완성된 dylib와 importer metadata는 Git에 포함**합니다. 현재 번들은 12개 arm64 dylib, 45,401,664바이트입니다. `.task`·`.onnx` 모델은 Git에 포함하지 않습니다.
+빌드 중간 산출물은 Git에서 제외하고, **패키지 내 완성된 dylib와 importer metadata는 Git에 포함**합니다. 현재 번들은 12개 arm64 dylib, 49,501,312바이트입니다. `.task`·`.onnx` 모델은 Git에 포함하지 않습니다.
 
 `CopyArtifactsToUnity.sh`는 `PackageMacosNative.py`를 호출합니다. 패키징은 다음을 검사합니다.
 
-1. `otool` 의존 그래프에서 macOS 시스템 프레임워크를 제외한 dylib를 재귀 수집합니다.
-2. 실제 symlink 대상을 복사하고 arm64 슬라이스, install name, 전이 의존 경로를 정리합니다.
-3. 비시스템 로드 경로를 `@loader_path/<동봉 파일>`로 바꾸고 절대/Homebrew 경로나 누락 의존성을 거부합니다.
-4. 모든 dylib를 ad-hoc 서명하고 서명·의존성·플랫폼을 검사합니다.
-5. 명시적 macOS/ARM64 Unity PluginImporter를 만들고, 바이너리 해시·크기·최소 OS·빌드 입력 해시를 기록합니다. 빌드 시 저장한 입력 집합 해시와 현재 입력이 다르면 오래된 산출물의 패키징을 거부합니다.
-6. Homebrew 라이브러리의 라이선스와 실제 설치 소스 레시피, Bazel C/C++ 의존 그래프의 정적 라이브러리 고지를 수집합니다.
+1. 설치된 Homebrew 라이브러리로 교체하면 최소 OS가 올라갈 수 있어 기본적으로 저장소의 `Runtime/Plugins/macOS` 번들에서 의존 dylib 11개와 해당 고지를 재사용합니다. 매니페스트 해시를 확인하고 브리지만 재배치·서명합니다.
+2. 의존 그래프의 arm64, 서명, `@loader_path`와 누락 파일을 검사합니다. 하나라도 Mach-O `minos`가 26.0을 넘으면 기존 번들을 교체하지 않습니다.
+3. 빌드 입력 기록을 대조하고 Bazel 정적 고지, Unity importer, 바이너리 해시·크기·최소 OS를 갱신합니다.
 
-브리지 자체는 macOS 11로 컴파일되지만 현재 OpenCV 등 의존성은 26.0을 요구합니다. **완성 번들의 실제 최소 OS는 macOS 26.0**입니다. 브리지 플래그 하나만 보고 지원 하한을 낮추지 마세요. 사용자가 배포하는 앱의 최종 서명·공증은 앱 배포자의 작업입니다.
+다른 검증된 번들을 쓰려면 `MPUD_MACOS_BUNDLE`에 해당 디렉터리를 지정합니다. Homebrew에서 의존성을 갱신할 때는 `PackageMacosNative.sh`의 Python 명령에서 `--reuse-bundle` 인자만 빼고 실행한 뒤 고지·버전·지원 하한과 추론 결과를 확인합니다.
+
+**최소 macOS 26.0**은 바이너리 기준입니다. `v1.5.0`을 macOS 26에서 직접 실행해 보지는 않았습니다. 최종 앱 서명·공증은 배포자가 담당합니다.
 
 ## 패치와 빌드 보정
 
@@ -73,14 +72,14 @@ MediaPipeUnityDOTS/Assets/MediaPipeUnityDots/Runtime/Plugins/macOS/
 
 | 패치 | 역할 |
 | --- | --- |
-| `macos_arm64_compat.diff` | Apple Silicon Homebrew 경로와 OpenCV include/layout |
-| `module_compat.diff` | Apple toolchain 우선 등록, Bzlmod/Java 호환 |
+| `macos_arm64_compat.diff` | Apple Silicon Homebrew 경로와 `opencv@4` 지정 |
+| `module_compat.diff` | `rules_java` 7.10.0에서 누락된 `tools/jdk` 패키지를 위해 7.11.0 사용 |
 | `windows_cc20_compat.diff` | MSVC C++20 문법 호환 (Windows 전용) |
 | `windows_opencv4_compat.diff` | OpenCV 3.4/4.x 라이브러리 이름 자동 탐지 (Windows 전용) |
 | `windows_protobuf_compat.diff` | MSVC에서 쓰지 않는 `gzip_stream.h`(zlib) include 제외 (Windows 전용) |
 | `opencv_minimal_macos.diff` | MediaPipe에서 실제 사용하는 OpenCV core/imgproc/calib3d 및 전이 의존으로 링크 범위 축소 |
 
-`BuildMacosEditor.sh`는 fetch 후 macOS 26 toolchain의 누락된 `LC_UUID`, vendored zlib의 `fdopen` 매크로 충돌, XNNPACK의 `XNN_ENABLE_SRM_SME` 오타를 필요한 경우에만 보정합니다. `.bazelrc`의 `xnn_enable_arm_sme=false`, `xnn_enable_arm_sme2=false`는 Holistic에서 재현된 `SIGILL`을 피하며 XNNPACK CPU delegate와 다른 지원 커널은 유지합니다.
+v1.5.0은 Apple 도구 체인을 먼저 등록하고 OpenCV 4 헤더 경로를 사용합니다. Apple 도구 체인에 `LC_UUID`가 있고 zlib 1.3.1에는 충돌하던 `fdopen` 매크로가 없습니다. XNNPACK도 `XNN_ENABLE_ARM_SME=0`을 올바르게 지정하므로 fetch 후 소스를 수정하지 않습니다. `.bazelrc`의 `xnn_enable_arm_sme=false`, `xnn_enable_arm_sme2=false`는 Holistic에서 재현된 `SIGILL`을 피하기 위해 유지합니다.
 
 Windows 전용 설정은 `.bazelrc`의 `windows` config에 있습니다. `rules_swift`가 요구하는 `swiftc.exe`는 `Native/Build/Stubs/swift_local_config`의 빈 저장소로 대체하고, protobuf JSON 파일 3개는 C++17로, `fused_batch_norm.cc`는 Eigen 강제 인라인 없이 컴파일합니다. 이름에 `macos`가 들어간 패치는 Windows에서 건너뜁니다.
 
@@ -92,14 +91,7 @@ submodule HEAD는 고정하고 동기화 복사본/패치 적용 결과를 upstr
 
 저장소의 `Tools/ConsumerSmoke/consumer_smoke.py`로 **지정 Git 리비전**을 빈 프로젝트에 설치합니다. 실제 사진으로 Hand/Face/Pose/Holistic 검출, raw/world 복사, One Euro 평활화, 소비자 필터, reset·미검출·dispose, macOS Mono Player를 검사합니다. Player는 네트워크와 Homebrew 파일 읽기를 차단합니다. 명령은 [루트 README](../README.md)에 있습니다.
 
-깨끗한 upstream checkout에서 이번 브리지를 재빌드·재패키징한 결과는 기존 번들과 동일한 SHA-256이었습니다.
-
-```text
-libmpud_bridge.dylib
-72cd9fc49b3354f5198aa7383b2c11d3bba42115b18fd849cfb4261af6080a6c
-```
-
-이 기록은 동일 호스트에서의 재현 증거입니다. 별도 Mac에서 Homebrew/Bazel 없이 실행하는 검증과 혼동하지 않습니다. 컴파일러/SDK/Homebrew 버전을 바꾼 모든 빌드의 byte-for-byte 동일성을 보장하는 정책은 아닙니다.
+현재 브리지의 SHA-256은 `native-dependency-manifest.txt`에서 확인합니다. 컴파일러·SDK·Homebrew 버전이 다르면 같은 소스에서도 해시가 달라질 수 있습니다.
 
 ### 네이티브 ABI 스모크
 

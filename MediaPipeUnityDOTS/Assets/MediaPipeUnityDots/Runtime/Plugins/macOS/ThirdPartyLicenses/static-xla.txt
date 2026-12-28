@@ -1,4 +1,4 @@
-Bazel C/C++ source dependency: local_xla
+Bazel C/C++ source dependency: xla
 상위 저장소의 고지를 함께 보존하며, 모든 하위 모듈이 링크됐다는 뜻은 아닙니다.
 
 ===== LICENSE =====

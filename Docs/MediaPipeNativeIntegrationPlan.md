@@ -228,6 +228,6 @@ Rules:
 ## Pinned Upstream
 
 - Repository: https://github.com/google-ai-edge/mediapipe
-- Tag: v1.0.0
-- SHA: `6d31f1ebc3284db74d211d62bdc4f0a0c29ea120`
+- Tag: v1.5.0 (bundled Windows DLL: v1.0.0)
+- SHA: `e8d09278e6b868635011a1c95f2863772be20606`
 - Submodule path: `Native/Upstream/mediapipe`
