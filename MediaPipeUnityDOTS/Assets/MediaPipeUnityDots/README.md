@@ -190,7 +190,13 @@ using var custom = new LandmarkFilterCoordinator(new OffsetFilter(0.001f), ownsF
 
 `FilteredLandmarkReader.TryCopy`/`TryCopyWorld`로 caller-owned span에 복사하거나 DynamicBuffer의 `Target`/`Index`를 읽습니다. Face world처럼 제공되지 않는 결과는 성공으로 위장하지 않습니다. ECS의 기존 raw 요소가 보존하지 않는 품질 필드는 서비스 복사 API에서 읽으세요.
 
-대상 연속성을 확인한 소비자는 raw singleton의 선택적 `LandmarkContinuityElement` 버퍼에 target별 토큰을 공급할 수 있습니다. 누락/0은 연속성 미증명입니다. 기본 샘플은 ordinal이나 handedness로 영속 ID를 만들어 주지 않습니다.
+대상 연속성을 확인한 소비자는 raw singleton의 선택적 `LandmarkContinuityElement` 버퍼에 target별 토큰을 공급할 수 있습니다. 누락/0은 연속성 미증명입니다.
+
+Tracking Demo는 개별 및 Holistic Frame Provider에서 `Publish Continuity`를 켭니다(다른 씬에서는 기본 꺼짐). 영상 폭 단위로 맞춘 손·얼굴·포즈의 기준점 8개에서 중심, 퍼짐, 네 쌍의 평균 방향을 비교합니다. 150ms 이내의 같은 슬롯에서 대응이 분명할 때만 이력을 잇습니다. 손의 좌우 분류는 불일치를 거르는 데만 씁니다. 대상 수나 순서 변경, 근접·교차, 같은 쪽 손 중복, 미검출, 작성자·화면비·캡처 epoch 변경, Reset에서는 이력을 끊습니다. 영속 ID가 아니므로 비슷한 위치와 자세에서 즉시 교체된 사람은 구별하지 못할 수 있습니다. 신원 구분이 필요하면 이 옵션을 끄고 직접 토큰을 공급하세요.
+
+`OneEuroFilterSettings.Default`의 영상 XY min cutoff(Hz) / beta는 손 `0.3 / 60`, 얼굴·포즈 `0.1 / 60`, 영상 Z는 공통 `0.1 / 40`입니다. `new OneEuroLandmarkFilter()`는 손 기본값입니다. 얼굴·포즈는 설정과 `LandmarkFilterTracker`를 받는 생성자를 사용하세요. 관리 필터의 `ModelWorld`와 ECS 월드 출력은 미터 단위에 맞춰 XYZ beta에 손 `0.61`, 포즈 `0.37`을 곱합니다. 샘플의 XY beta 범위는 0~100입니다.
+
+640×480, 30fps, 2px 잡음의 별도 합성 입력에서 연속성 판정을 포함한 정지 XY 떨림은 손·얼굴·포즈 순서로 0.9675·0.9340·0.9109px, 전체 이동 지연은 3·4·8ms였습니다(Depth OFF, 웹캠 실측 아님). `3D 영상 정합`은 손·포즈의 영상 XY와 월드 Z를 씁니다. 관절의 상대 깊이가 더 빨리 따라오는 대신 정지 시 깊이 떨림이 커질 수 있습니다. 얼굴은 2D로 표시합니다.
 
 managed 인터페이스/coordinator를 컴포넌트·버퍼·Job에 넣지 않습니다. managed 사용자 필터는 관리 계층에서 호출하고 필요한 값만 자신의 ECS 데이터에 전달합니다. 사용자 구현을 자동으로 Burst/Jobs로 실행하는 계약은 없습니다. 기본 ECS 필터의 상태는 unmanaged이고 렌더러는 이미 필터된 값을 표시만 합니다.
 

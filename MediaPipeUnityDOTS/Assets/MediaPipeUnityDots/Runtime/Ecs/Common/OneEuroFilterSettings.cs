@@ -1,3 +1,4 @@
+using MediaPipeUnityDots.Runtime.Tracking.Filtering;
 using Unity.Entities;
 
 namespace MediaPipeUnityDots.Runtime.Ecs
@@ -8,6 +9,19 @@ namespace MediaPipeUnityDots.Runtime.Ecs
     /// </summary>
     public struct OneEuroFilterSettings : IComponentData
     {
+        internal const float DefaultHandMinCutoff = 0.3f;
+        internal const float DefaultBeta = 60f;
+        internal const float DefaultZMinCutoff = 0.1f;
+        internal const float DefaultZBeta = 40f;
+
+        // 정지 형상의 영상 폭 대비 월드 크기로 미터 단위 속도를 환산한다.
+        internal static float WorldBetaScale(LandmarkFilterTracker tracker) => tracker switch
+        {
+            LandmarkFilterTracker.Hand => 0.61f,
+            LandmarkFilterTracker.Pose => 0.37f,
+            _ => 1f,
+        };
+
         public int Enabled;
 
         // 0 = 2D 오버레이(영상 XY 정합), 1 = 3D 형태 보존(평면 XY + 월드 Z 깊이). Face는 2D 폴백.
@@ -33,14 +47,14 @@ namespace MediaPipeUnityDots.Runtime.Ecs
         {
             Enabled = 1,
             RenderMode = 0,
-            HandMinCutoff = 1.0f,
-            HandBeta = 0.007f,
-            FaceMinCutoff = 0.6f,
-            FaceBeta = 0.004f,
-            PoseMinCutoff = 0.5f,
-            PoseBeta = 0.010f,
-            ZMinCutoff = 0.3f,
-            ZBeta = 0.002f,
+            HandMinCutoff = DefaultHandMinCutoff,
+            HandBeta = DefaultBeta,
+            FaceMinCutoff = 0.1f,
+            FaceBeta = DefaultBeta,
+            PoseMinCutoff = 0.1f,
+            PoseBeta = DefaultBeta,
+            ZMinCutoff = DefaultZMinCutoff,
+            ZBeta = DefaultZBeta,
             DerivativeCutoffHz = 1.0f,
         };
     }

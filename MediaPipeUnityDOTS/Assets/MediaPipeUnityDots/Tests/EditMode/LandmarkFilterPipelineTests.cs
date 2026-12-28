@@ -289,6 +289,10 @@ namespace MediaPipeUnityDots.Tests.EditMode
             var system = world.GetOrCreateSystem<LandmarkFilterSystem>();
             var source = HandTrackingSingletonUtil.GetOrCreateSingleton(manager);
             manager.AddBuffer<LandmarkContinuityElement>(source).Add(new LandmarkContinuityElement { Token = 1 });
+            WriteHandFrame(manager, source, 0f, 900_000);
+            TrackingContinuity.Hands(manager, source, true, 0.75f);
+            Assert.AreEqual(1UL, manager.GetBuffer<LandmarkContinuityElement>(source)[0].Token);
+            Assert.IsFalse(manager.HasComponent<TrackingContinuity>(source));
             var settings = OneEuroFilterSettings.Default;
             settings.Enabled = 1;
             settings.HandBeta = 0f;
@@ -360,6 +364,294 @@ namespace MediaPipeUnityDots.Tests.EditMode
             WriteHandFrame(manager, source, 0.9f, 1_133_332);
             system.Update(world.Unmanaged);
             Assert.AreEqual(0.9f, manager.GetBuffer<FilteredLandmarkElement>(handOutput)[0].X);
+        }
+
+        [TestCase(LandmarkTracker.Hand, 480)]
+        [TestCase(LandmarkTracker.Hand, 360)]
+        [TestCase(LandmarkTracker.Face, 480)]
+        [TestCase(LandmarkTracker.Face, 360)]
+        [TestCase(LandmarkTracker.Pose, 480)]
+        public void SmallRotatingTrack_MatchesOfflineReferenceUntilReplacement(LandmarkTracker tracker, int height)
+        {
+            using var world = new World("Small rotating track");
+            var manager = world.EntityManager;
+            var system = world.GetOrCreateSystem<LandmarkFilterSystem>();
+            var hand = tracker == LandmarkTracker.Hand;
+            var face = tracker == LandmarkTracker.Face;
+            var source = hand ? HandTrackingSingletonUtil.GetOrCreateSingleton(manager)
+                : face ? FaceTrackingSingletonUtil.GetOrCreateSingleton(manager)
+                : PoseTrackingSingletonUtil.GetOrCreateSingleton(manager);
+            using var query = manager.CreateEntityQuery(typeof(FilteredLandmarkStatus));
+            using var outputs = query.ToEntityArray(Allocator.Temp);
+            var output = Entity.Null;
+            foreach (var entity in outputs)
+                if (manager.GetComponentData<FilteredLandmarkStatus>(entity).Tracker == tracker)
+                    output = entity;
+
+            // 640px 영상에서 첫 쌍을 16px에서 1.6px까지 좁히고 점마다 ±2px 잡음을 더한다.
+            var indices = hand ? new[] { 0, 9, 1, 5, 2, 13, 17, 10 }
+                : face ? new[] { 33, 263, 234, 454, 10, 152, 168, 1 }
+                : new[] { 11, 12, 23, 24, 7, 8, 0, 1 };
+            var dx = new[] { -8, 8, -11, 11, -10, 10, 0, 0 };
+            var dy = new[] { 0, 0, -9, -9, 9, 9, -12, 12 };
+            var expectedX = hand ? new[] { 0.296875f, 0.29972044f, 0.30698881f, 0.31582815f, 0.32358908f, 0.51125f }
+                : new[] { 0.296875f, 0.29958454f, 0.30684975f, 0.31574217f, 0.32354099f, 0.51125f };
+            var expectedZ = new[] { 0f, 0.00313267f, 0.01202456f, 0.02336162f, 0.03470087f, 0.05f };
+            var kind = hand ? LandmarkFilterTracker.Hand : face ? LandmarkFilterTracker.Face : LandmarkFilterTracker.Pose;
+            var settings = OneEuroFilterSettings.Default;
+            using var managed = new OneEuroLandmarkFilter(in settings, kind);
+            var sample = new MpudNormalizedLandmark[1];
+            var result = new MpudNormalizedLandmark[1];
+            ulong firstToken = 0;
+            for (var frame = 0; frame < expectedX.Length; frame++)
+            {
+                var time = 1_000_000L + frame * 33_333L;
+                var z = frame * 0.01f;
+                var ratio = height / 640f;
+                var count = hand ? MpudHandResult.LandmarksPerHand : face ? MpudFaceResult.LandmarksPerFace : MpudPoseResult.LandmarksPerPose;
+                var points = new MpudNormalizedLandmark[count];
+                for (var j = 0; j < indices.Length; j++)
+                {
+                    points[indices[j]] = new MpudNormalizedLandmark
+                    {
+                        x = (200 + frame * 2 + (frame == 5 ? 120 : 0) + dx[j] * Math.Max(0.1f, 1f - frame * 0.25f) + (j + frame) % 5 - 2) / 640f,
+                        y = (200 + dy[j] + (2 * j + frame) % 5 - 2) / (float)height,
+                        z = z,
+                    };
+                }
+                if (hand)
+                {
+                    var status = new HandTrackingStatus { IsValid = true, HandCount = 1, TimestampUs = time };
+                    status.HandednessList.Add(1);
+                    manager.SetComponentData(source, status);
+                    var image = manager.GetBuffer<LandmarkElement>(source);
+                    var model = manager.GetBuffer<HandWorldLandmarkElement>(source);
+                    image.Clear();
+                    model.Clear();
+                    foreach (var point in points)
+                    {
+                        image.Add(new LandmarkElement { X = point.x, Y = point.y, Z = point.z });
+                        model.Add(new HandWorldLandmarkElement { X = z, Y = z, Z = z });
+                    }
+                    TrackingContinuity.Hands(manager, source, true, ratio);
+                }
+                else if (face)
+                {
+                    manager.SetComponentData(source, new FaceTrackingStatus { IsValid = true, FaceCount = 1, TimestampUs = time });
+                    var image = manager.GetBuffer<FaceLandmarkElement>(source);
+                    image.Clear();
+                    foreach (var point in points)
+                        image.Add(new FaceLandmarkElement { X = point.x, Y = point.y, Z = point.z });
+                    TrackingContinuity.Faces(manager, source, true, ratio);
+                }
+                else
+                {
+                    manager.SetComponentData(source, new PoseTrackingStatus { IsValid = true, PoseCount = 1, TimestampUs = time });
+                    var image = manager.GetBuffer<PoseLandmarkElement>(source);
+                    var model = manager.GetBuffer<PoseWorldLandmarkElement>(source);
+                    image.Clear();
+                    model.Clear();
+                    foreach (var point in points)
+                    {
+                        image.Add(new PoseLandmarkElement { X = point.x, Y = point.y, Z = point.z });
+                        model.Add(new PoseWorldLandmarkElement { X = z, Y = z, Z = z });
+                    }
+                    TrackingContinuity.Poses(manager, source, true, ratio);
+                }
+                var token = manager.GetBuffer<LandmarkContinuityElement>(source)[0].Token;
+                if (frame == 0) firstToken = token;
+                Assert.AreNotEqual(0UL, token);
+                Assert.AreEqual(frame < 5, token == firstToken);
+                system.Update(world.Unmanaged);
+                var actual = manager.GetBuffer<FilteredLandmarkElement>(output)[indices[0]];
+                Assert.AreEqual(expectedX[frame], actual.X, 1e-6f);
+                Assert.AreEqual(expectedZ[frame], actual.Z, 1e-6f);
+                if (face) continue;
+                if (frame == 5) managed.Reset();
+                sample[0] = new MpudNormalizedLandmark { x = z, y = z, z = z };
+                var context = new LandmarkFilterContext(1, kind, 0, LandmarkFilterCoordinate.ModelWorld, time, 1, token);
+                managed.Filter(sample, result, in context);
+                var filtered = manager.GetBuffer<FilteredWorldLandmarkElement>(output)[0];
+                Assert.AreEqual(result[0].x, filtered.X, 1e-6f);
+                Assert.AreEqual(result[0].y, filtered.Y, 1e-6f);
+                Assert.AreEqual(result[0].z, filtered.Z, 1e-6f);
+                if (frame == 4)
+                {
+                    Assert.AreEqual(hand ? 0.03438636f : 0.03143908f, filtered.X, 1e-6f);
+                    Assert.AreEqual(hand ? 0.03205231f : 0.02841592f, filtered.Z, 1e-6f);
+                }
+                if (frame == 5) Assert.AreEqual(z, filtered.Z);
+            }
+        }
+
+        [Test]
+        public void HandPublication_ReusesTokenWithoutManagedAllocationsAndRespectsOptOut()
+        {
+            using var world = new World("Hand continuity");
+            var manager = world.EntityManager;
+            var source = HandTrackingSingletonUtil.GetOrCreateSingleton(manager);
+            WriteHandFrame(manager, source, 0.4f, 1_000_000);
+            var status = manager.GetComponentData<HandTrackingStatus>(source);
+            status.HandednessList.Add(1);
+            manager.SetComponentData(source, status);
+            var points = manager.GetBuffer<LandmarkElement>(source);
+            points[9] = new LandmarkElement { X = 0.4f, Y = 0.1f };
+            TrackingContinuity.Hands(manager, source, false, 0.75f);
+            Assert.IsFalse(manager.HasBuffer<LandmarkContinuityElement>(source));
+            TrackingContinuity.Hands(manager, source, true, 0.75f);
+            var token = manager.GetBuffer<LandmarkContinuityElement>(source)[0].Token;
+            Assert.AreNotEqual(0UL, token);
+            status.TimestampUs += 33_333;
+            manager.SetComponentData(source, status);
+            TrackingContinuity.Hands(manager, source, true, 0.75f);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 30; i++)
+            {
+                status.TimestampUs += 33_333;
+                manager.SetComponentData(source, status);
+                TrackingContinuity.Hands(manager, source, true, 0.75f);
+            }
+            Assert.AreEqual(0L, GC.GetAllocatedBytesForCurrentThread() - before);
+            Assert.AreEqual(token, manager.GetBuffer<LandmarkContinuityElement>(source)[0].Token);
+            status.CaptureEpoch++;
+            status.TimestampUs += 33_333;
+            manager.SetComponentData(source, status);
+            TrackingContinuity.Hands(manager, source, true, 0.75f);
+            var nextToken = manager.GetBuffer<LandmarkContinuityElement>(source)[0].Token;
+            Assert.AreNotEqual(token, nextToken);
+            token = nextToken;
+            status.TimestampUs += 150_000;
+            manager.SetComponentData(source, status);
+            TrackingContinuity.Hands(manager, source, true, 0.75f);
+            Assert.AreEqual(token, manager.GetBuffer<LandmarkContinuityElement>(source)[0].Token);
+            status.TimestampUs += 33_333;
+            manager.SetComponentData(source, status);
+            TrackingContinuity.Hands(manager, source, true, 0.5625f);
+            nextToken = manager.GetBuffer<LandmarkContinuityElement>(source)[0].Token;
+            Assert.AreNotEqual(token, nextToken);
+            token = nextToken;
+            status.TimestampUs += 150_001;
+            manager.SetComponentData(source, status);
+            TrackingContinuity.Hands(manager, source, true, 0.5625f);
+            Assert.AreNotEqual(token, manager.GetBuffer<LandmarkContinuityElement>(source)[0].Token);
+            TrackingContinuity.Hands(manager, source, false, 0.75f);
+            Assert.Zero(manager.GetBuffer<LandmarkContinuityElement>(source).Length);
+        }
+
+        [TestCase(LandmarkTracker.Hand)]
+        [TestCase(LandmarkTracker.Face)]
+        [TestCase(LandmarkTracker.Pose)]
+        public void PublishedTracks_FilterLikeManagedAndRestartOnReorder(LandmarkTracker tracker)
+        {
+            using var world = new World("Published tracks");
+            var manager = world.EntityManager;
+            var system = world.GetOrCreateSystem<LandmarkFilterSystem>();
+            var source = tracker switch
+            {
+                LandmarkTracker.Hand => HandTrackingSingletonUtil.GetOrCreateSingleton(manager),
+                LandmarkTracker.Face => FaceTrackingSingletonUtil.GetOrCreateSingleton(manager),
+                _ => PoseTrackingSingletonUtil.GetOrCreateSingleton(manager),
+            };
+            Assert.IsTrue(TrackingWriterOwnershipUtil.TryAcquire(manager, source, 1));
+            using var query = manager.CreateEntityQuery(typeof(FilteredLandmarkStatus));
+            using var outputs = query.ToEntityArray(Allocator.Temp);
+            var output = Entity.Null;
+            foreach (var entity in outputs)
+                if (manager.GetComponentData<FilteredLandmarkStatus>(entity).Tracker == tracker)
+                    output = entity;
+
+            long time = 0;
+            float Frame(float first, float second, int side = 1)
+            {
+                time += 33_333;
+                if (tracker == LandmarkTracker.Hand)
+                {
+                    var status = new HandTrackingStatus { IsValid = true, HandCount = 2, TimestampUs = time };
+                    status.HandednessList.Add(0);
+                    status.HandednessList.Add(side);
+                    manager.SetComponentData(source, status);
+                    var image = manager.GetBuffer<LandmarkElement>(source);
+                    var model = manager.GetBuffer<HandWorldLandmarkElement>(source);
+                    image.Clear();
+                    model.Clear();
+                    for (var i = 0; i < 2 * MpudHandResult.LandmarksPerHand; i++)
+                    {
+                        var target = i / MpudHandResult.LandmarksPerHand;
+                        var x = target == 0 ? first : second;
+                        image.Add(new LandmarkElement { HandIndex = target, X = x, Y = i % MpudHandResult.LandmarksPerHand == 9 ? 0.1f : 0 });
+                        model.Add(new HandWorldLandmarkElement { HandIndex = target, X = x });
+                    }
+                    TrackingContinuity.Hands(manager, source, true, 0.75f);
+                }
+                else if (tracker == LandmarkTracker.Face)
+                {
+                    manager.SetComponentData(source, new FaceTrackingStatus { IsValid = true, FaceCount = 2, TimestampUs = time });
+                    var image = manager.GetBuffer<FaceLandmarkElement>(source);
+                    image.Clear();
+                    for (var i = 0; i < 2 * MpudFaceResult.LandmarksPerFace; i++)
+                    {
+                        var target = i / MpudFaceResult.LandmarksPerFace;
+                        image.Add(new FaceLandmarkElement
+                        {
+                            FaceIndex = target,
+                            X = target == 0 ? first : second,
+                            Y = i % MpudFaceResult.LandmarksPerFace == 263 ? 0.1f : 0
+                        });
+                    }
+                    TrackingContinuity.Faces(manager, source, true, 0.75f);
+                }
+                else
+                {
+                    manager.SetComponentData(source, new PoseTrackingStatus { IsValid = true, PoseCount = 2, TimestampUs = time });
+                    var image = manager.GetBuffer<PoseLandmarkElement>(source);
+                    var model = manager.GetBuffer<PoseWorldLandmarkElement>(source);
+                    image.Clear();
+                    model.Clear();
+                    for (var i = 0; i < 2 * MpudPoseResult.LandmarksPerPose; i++)
+                    {
+                        var target = i / MpudPoseResult.LandmarksPerPose;
+                        var x = target == 0 ? first : second;
+                        image.Add(new PoseLandmarkElement { PoseIndex = target, X = x, Y = i % MpudPoseResult.LandmarksPerPose == 12 ? 0.1f : 0 });
+                        model.Add(new PoseWorldLandmarkElement { PoseIndex = target, X = x });
+                    }
+                    TrackingContinuity.Poses(manager, source, true, 0.75f);
+                }
+                system.Update(world.Unmanaged);
+                return manager.GetBuffer<FilteredLandmarkElement>(output)[0].X;
+            }
+
+            var settings = OneEuroFilterSettings.Default;
+            var kind = tracker == LandmarkTracker.Face ? LandmarkFilterTracker.Face : LandmarkFilterTracker.Pose;
+            using var managed = tracker == LandmarkTracker.Hand ? new OneEuroLandmarkFilter() : new OneEuroLandmarkFilter(in settings, kind);
+            var expected = new MpudNormalizedLandmark[1];
+            foreach (var x in new[] { 0.2f, 0.21f, 0.23f })
+            {
+                var actual = Frame(x, 0.8f);
+                var context = Context(0, time, 0, 1);
+                managed.Filter(new[] { Landmark(x) }, expected, in context);
+                Assert.AreEqual(expected[0].x, actual, 1e-6f);
+                if (x > 0.2f) Assert.That(actual, Is.GreaterThan(0.2f).And.LessThan(x));
+            }
+            Assert.AreEqual(0.8f, Frame(0.8f, 0.23f));
+            var values = manager.GetBuffer<FilteredLandmarkElement>(output);
+            Assert.AreEqual(0.23f, values[values.Length / 2].X);
+            TrackingWriterOwnershipUtil.Release(manager, source, 1);
+            Assert.IsTrue(TrackingWriterOwnershipUtil.TryAcquire(manager, source, 2));
+            Assert.AreEqual(0.81f, Frame(0.81f, 0.24f));
+            Assert.AreEqual(0.5f, Frame(0.5f, 0.24f));
+            if (tracker != LandmarkTracker.Hand) return;
+
+            HandTrackingSingletonUtil.WriteResetEmptyState(manager, source);
+            Assert.AreEqual(0.51f, Frame(0.51f, 0.24f));
+            HandTrackingSingletonUtil.WriteInvalidPolledState(manager, source, time, 0, 0, 0, 0);
+            Assert.AreEqual(0.52f, Frame(0.52f, 0.24f));
+            Assert.AreEqual(0.53f, Frame(0.53f, 0.24f, 0));
+            Assert.AreEqual(0.54f, Frame(0.54f, 0.24f, 0));
+            Frame(0.55f, 0.43f);
+            Assert.AreEqual(0.51f, Frame(0.51f, 0.47f));
+            Assert.AreEqual(0.47f, Frame(0.47f, 0.51f));
+            Assert.AreEqual(0.43f, Frame(0.43f, 0.55f));
+            Assert.AreEqual(0.43f, manager.GetBuffer<FilteredWorldLandmarkElement>(output)[0].X);
         }
 
         private static void WriteHandFrame(EntityManager manager, Entity entity, float x, long timestampUs)

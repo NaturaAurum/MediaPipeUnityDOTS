@@ -7,14 +7,14 @@
             <Toggle name="verbose-logging-toggle" label="상세 로그" value="false" class="setting-toggle" />
             <Toggle name="render-mode-toggle" label="3D 영상 정합" value="false" class="setting-toggle" />
             <Label text="Hand (손)" class="section-header" />
-            <Slider name="hand-min-cutoff" label="Min Cutoff (Hz)" low-value="0.1" high-value="5.0" value="1.0" show-input-field="true" class="setting-slider" />
-            <Slider name="hand-beta" label="Beta (속도 반응)" low-value="0.001" high-value="0.050" value="0.007" show-input-field="true" class="setting-slider" />
+            <Slider name="hand-min-cutoff" label="Min Cutoff (Hz)" low-value="0.1" high-value="5.0" value="0.3" show-input-field="true" class="setting-slider" />
+            <Slider name="hand-beta" label="Beta (속도 반응)" low-value="0" high-value="100" value="60" show-input-field="true" class="setting-slider" />
             <Label text="Face (얼굴)" class="section-header" />
-            <Slider name="face-min-cutoff" label="Min Cutoff (Hz)" low-value="0.1" high-value="5.0" value="0.6" show-input-field="true" class="setting-slider" />
-            <Slider name="face-beta" label="Beta (속도 반응)" low-value="0.001" high-value="0.050" value="0.004" show-input-field="true" class="setting-slider" />
+            <Slider name="face-min-cutoff" label="Min Cutoff (Hz)" low-value="0.1" high-value="5.0" value="0.1" show-input-field="true" class="setting-slider" />
+            <Slider name="face-beta" label="Beta (속도 반응)" low-value="0" high-value="100" value="60" show-input-field="true" class="setting-slider" />
             <Label text="Pose (신체)" class="section-header" />
-            <Slider name="pose-min-cutoff" label="Min Cutoff (Hz)" low-value="0.1" high-value="5.0" value="0.5" show-input-field="true" class="setting-slider" />
-            <Slider name="pose-beta" label="Beta (속도 반응)" low-value="0.001" high-value="0.050" value="0.010" show-input-field="true" class="setting-slider" />
+            <Slider name="pose-min-cutoff" label="Min Cutoff (Hz)" low-value="0.1" high-value="5.0" value="0.1" show-input-field="true" class="setting-slider" />
+            <Slider name="pose-beta" label="Beta (속도 반응)" low-value="0" high-value="100" value="60" show-input-field="true" class="setting-slider" />
             <Button name="reset-defaults-button" text="기본값 복원" class="reset-button" />
         </Foldout>
     </VisualElement>

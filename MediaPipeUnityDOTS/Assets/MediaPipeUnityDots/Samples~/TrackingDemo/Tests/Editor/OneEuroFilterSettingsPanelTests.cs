@@ -27,6 +27,27 @@ namespace MediaPipeUnityDots.Tests.EditMode
         private Toggle _verboseLoggingToggle;
         private Toggle _renderModeToggle;
 
+        [Test]
+        public void FilterAsset_AllSlidersAcceptDefaultsAndFastMotion()
+        {
+            var path = UnityEditor.AssetDatabase.GUIDToAssetPath("a1b2c3d4e5f647890123456789abcdef");
+            var tree = UnityEditor.AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(path).CloneTree();
+            var settings = OneEuroFilterSettings.Default;
+            foreach (var (name, cutoff, beta) in new[]
+            {
+                ("hand", settings.HandMinCutoff, settings.HandBeta),
+                ("face", settings.FaceMinCutoff, settings.FaceBeta),
+                ("pose", settings.PoseMinCutoff, settings.PoseBeta),
+            })
+            {
+                Assert.AreEqual(cutoff, tree.Q<Slider>(name + "-min-cutoff").value);
+                var slider = tree.Q<Slider>(name + "-beta");
+                Assert.AreEqual(beta, slider.value);
+                slider.value = 80f;
+                Assert.AreEqual(80f, slider.value);
+            }
+        }
+
         [SetUp]
         public void SetUp()
         {

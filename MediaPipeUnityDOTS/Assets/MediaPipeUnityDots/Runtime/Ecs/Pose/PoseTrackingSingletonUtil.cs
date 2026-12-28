@@ -62,6 +62,7 @@ namespace MediaPipeUnityDots.Runtime.Ecs
             status.CaptureTimestampUs = captureTimestampUs;
             status.CaptureEpoch = captureEpoch;
             status.ResultStatus = resultStatus;
+            TrackingContinuity.Clear(entityManager, entity);
             entityManager.SetComponentData(entity, status);
             entityManager.GetBuffer<PoseLandmarkElement>(entity).Clear();
             entityManager.GetBuffer<PoseWorldLandmarkElement>(entity).Clear();
@@ -71,6 +72,7 @@ namespace MediaPipeUnityDots.Runtime.Ecs
         {
             var status = CreateEmptyStatus(0L, 0L);
             status.ResultStatus = TrackingResultStatus.Reset;
+            TrackingContinuity.Clear(entityManager, entity);
             entityManager.SetComponentData(entity, status);
             entityManager.GetBuffer<PoseLandmarkElement>(entity).Clear();
             entityManager.GetBuffer<PoseWorldLandmarkElement>(entity).Clear();
