@@ -4,6 +4,7 @@
   "references": [
     "MediaPipeUnityDots.Runtime",
     "MediaPipeUnityDots.EditorTool",
+    "Unity.Burst",
     "Unity.Collections",
     "Unity.Entities",
     "Unity.InferenceEngine",
