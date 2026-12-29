@@ -182,6 +182,28 @@ namespace MediaPipeUnityDots.Tests.EditMode
             AssertNoWrite();
         }
 
+        [TestCase(false, 0.625f)]
+        [TestCase(true, 0.375f)]
+        public void UpperPixel_LandmarkProjectsOntoBackground(bool mirrored, float textureV)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            System.Func<(bool, int, int, bool)> metadata = () => (true, 4, 4, mirrored);
+            typeof(WebcamFrameProvider).GetField("ReadMetadata", flags).SetValue(_provider, metadata);
+            typeof(WebcamBackgroundRenderer).GetMethod("UpdateMapping", flags)
+                .Invoke(_background, new object[] { 1f, mirrored });
+            InvokeRenderer("PublishOverlayMapping");
+
+            // 4×4의 왼쪽 위부터 두 번째 열·두 번째 행. 2:1 화면에서는 위아래 한 행씩 잘린다.
+            var world = LandmarkOverlayMapping.Map(0.375f, 0.375f, Mapping);
+            var point = _camera.WorldToViewportPoint(world);
+            Assert.That(point.x, Is.EqualTo(0.375f).Within(1e-5f));
+            Assert.That(point.y, Is.EqualTo(0.75f).Within(1e-5f));
+            var material = _quad.sharedMaterial;
+            var uv = Vector2.Scale(point, material.mainTextureScale) + material.mainTextureOffset;
+            Assert.That(uv.x, Is.EqualTo(0.375f).Within(1e-5f));
+            Assert.That(uv.y, Is.EqualTo(textureV).Within(1e-5f));
+        }
+
         [Test]
         public void CameraChanges_UpdateQuadAndCrop()
         {

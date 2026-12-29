@@ -9,7 +9,9 @@ Face는 대신 52개 blendshape score를 `FaceBlendshapeElement` 버퍼(얼굴�
 
 `ModelWorldMapping.ToUnity(x, y, z)`는 바로 선 비반전 영상 기준으로 y만 뒤집는다.
 Unity 로컬 축은 오른쪽·위·전방(+z는 카메라에서 멀어지는 방향)이다. 원점과 미터 단위는 유지한다.
-웹캠 입력이 상하로 뒤집힐 수 있어 #97 해결 전에는 결과의 방향과 좌우가 틀릴 수 있다. 이 함수는 입력을 보정하지 않는다.
+`ToUnity`는 입력 방향을 보정하지 않는다. Unity 6000.7의 [`GetPixels32`](https://docs.unity3d.com/6000.7/Documentation/ScriptReference/WebCamTexture.GetPixels32.html)는 텍스처 왼쪽 아래부터 읽고, [`videoVerticallyMirrored`](https://docs.unity3d.com/6000.7/Documentation/ScriptReference/WebCamTexture-videoVerticallyMirrored.html)는 텍스처의 상하 반전 여부를 나타낸다. `WebcamFrameProvider`는 영상의 맨 위 행부터 제출한다.
+
+Logitech StreamCam 1대(1920×1080, `videoVerticallyMirrored=false`, `videoRotationAngle=0`)에서 한 손씩 어깨 위로 들어 좌우 판정을 확인했다. 판별하지 못한 프레임을 제외하고 Hand, Pose, Holistic Pose, Holistic Hand의 정답률을 비교했다. 오른손 정답률은 11.7–15.5%에서 84.5–85.0%로, 왼손 정답률은 0%에서 100%로 올랐다. `true`는 자동 테스트와 공개 사진으로만 확인했다. 실제 장치에서 `true`인 경우와 카메라가 회전된 경우는 확인하지 않았다.
 
 거울 표시는 변환한 복사본에만 `point.x = -point.x;`를 적용한다. 로컬 원점 기준 반사라 손의 방향성도 바뀐다.
 영상 픽셀에 맞추려면 아래의 별도 표시 경로를 쓴다.
@@ -30,7 +32,7 @@ v = ((Flipped ? 1 - y : y) - UvOffsetY) / UvScaleY
 plane = Origin + (u - 0.5) * AxisX + (v - 0.5) * AxisY
 ```
 
-기존 제출 이미지/UV 반전 규약을 유지한다. `videoVerticallyMirrored`일 때 제출 배열을 뒤집는다.
+`videoVerticallyMirrored`가 `false`일 때만 제출 배열의 행 순서를 뒤집고 `Flipped`를 1로 설정한다. 배경 UV는 `true`일 때만 상하로 뒤집는다.
 `videoRotationAngle`을 이용한 90°/270° 보정은 아직 지원하지 않는다.
 
 `MapWithDepth(x, y, depth, mapping)`는 평면 위치를 **같은 화면 픽셀에 투영되는 위치**로 이동한다.
