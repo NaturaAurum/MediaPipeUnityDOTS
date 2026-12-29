@@ -41,11 +41,11 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 var updated = true;
                 var width = 2;
                 var height = 3;
-                var flip = false;
+                var mirrored = false;
                 byte cameraPixel = 10;
                 var reads = 0;
                 source.FrameIndex = () => frame;
-                source.ReadMetadata = () => (updated, width, height, flip);
+                source.ReadMetadata = () => (updated, width, height, mirrored);
                 source.ReadPixels = buffer =>
                 {
                     reads++;
@@ -62,7 +62,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 frame++;
                 width = 4;
                 height = 2;
-                flip = true;
+                mirrored = true;
                 cameraPixel = 20;
                 switch (first)
                 {
@@ -82,7 +82,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
                         Assert.AreEqual(height, source.LatestPixelHeight);
                         break;
                     case nameof(WebcamFrameProvider.LatestFlipVertically):
-                        Assert.IsTrue(source.LatestFlipVertically);
+                        Assert.IsFalse(source.LatestFlipVertically);
                         break;
                     case nameof(WebcamFrameProvider.LatestStamp):
                         Assert.AreEqual(2, source.LatestStamp.CaptureId);
@@ -101,7 +101,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 Assert.AreSame(raw, source.LatestPixels);
                 Assert.AreEqual(width, source.LatestPixelWidth);
                 Assert.AreEqual(height, source.LatestPixelHeight);
-                Assert.IsTrue(source.LatestFlipVertically);
+                Assert.IsFalse(source.LatestFlipVertically);
 
                 var body = new ScriptedBody<MpudHandResult>();
                 using var service = new HandTrackingService(body);
@@ -130,6 +130,37 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 Assert.AreEqual(30, source.LatestPixels[0].r);
                 Assert.AreEqual(3, source.LatestCaptureId);
                 Assert.AreEqual(2, reads);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
+        [TestCase(false, 30, 40, 10, 20)]
+        [TestCase(true, 10, 20, 30, 40)]
+        public void Webcam_SubmitsTopRowFirst(bool mirrored, byte a, byte b, byte c, byte d)
+        {
+            var owner = new GameObject("Synthetic", typeof(WebcamFrameProvider));
+            try
+            {
+                Assert.IsTrue(owner.TryGetComponent<WebcamFrameProvider>(out var source));
+                source.ReadMetadata = () => (true, 2, 2, mirrored);
+                source.ReadPixels = pixels =>
+                {
+                    pixels[0].r = a;
+                    pixels[1].r = b;
+                    pixels[2].r = c;
+                    pixels[3].r = d;
+                    return pixels;
+                };
+                Color32[] submitted = null;
+                var body = new ScriptedBody<MpudHandResult> { OnInvoke = item => submitted = item.Pixels };
+                using var service = new HandTrackingService(body);
+                body.Add(HandResult(100, 0, 0, 0f));
+                Assert.IsTrue(service.TrySubmitLatest(source));
+                Assert.AreEqual(TrackingResultStatus.NoDetection, Take(service));
+                CollectionAssert.AreEqual(new byte[] { 10, 20, 30, 40 }, Array.ConvertAll(submitted, p => p.r));
             }
             finally
             {

@@ -147,8 +147,9 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             var scale = new Vector3(height * aspect, height, 1f);
             var resize = !quad.localScale.Equals(scale);
             var sizeChanged = resize || !_quadScale.Equals(scale);
+            var flipped = _provider.LatestFlipVertically;
             var uvChanged = first || aspect != _screenAspect || videoAspect != _videoAspect ||
-                            mirrored != (_mapping.Flipped != 0);
+                            mirrored != (_mapping.UvScaleY < 0f) || flipped != (_mapping.Flipped != 0);
             if (!poseChanged && !sizeChanged && !uvChanged && near == _mapping.NearClipPlane &&
                 orthographic == (_mapping.IsPerspective == 0))
             {
@@ -182,6 +183,7 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
             if (uvChanged)
             {
                 UpdateCoverUv(videoAspect, aspect, mirrored);
+                _mapping.Flipped = flipped ? 1 : 0;
                 _videoAspect = videoAspect;
                 _screenAspect = aspect;
             }
@@ -216,7 +218,6 @@ namespace MediaPipeUnityDots.Sample.HandTracking.Scripts
 
             _material.mainTextureScale = scale;
             _material.mainTextureOffset = offset;
-            _mapping.Flipped = mirrored ? 1 : 0;
             _mapping.UvScaleX = scale.x;
             _mapping.UvOffsetX = offset.x;
             _mapping.UvScaleY = scale.y;

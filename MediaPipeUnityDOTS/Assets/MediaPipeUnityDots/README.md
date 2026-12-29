@@ -101,7 +101,7 @@ public sealed class HandTipReader : IDisposable
 
 - **Normalized image**: 제출 이미지 기준 x는 오른쪽, y는 아래쪽입니다. x/y는 보통 0–1이지만 모델 출력을 clamp하지 않습니다. z는 모델 상대 깊이이며 일반적으로 작은 값이 카메라에 가깝습니다. x/y/z를 곧바로 Unity world 미터로 사용하지 마세요.
 - **Model world**: `MediaPipeUnityDots.Runtime.Ecs.ModelWorldMapping.ToUnity(x, y, z)`는 미터 단위 `float3`를 반환합니다. Hand는 손 중심, Pose는 양쪽 엉덩이 중심이 원점이라 그대로 겹칠 수 없습니다. 카메라까지의 실제 거리는 알 수 없습니다. 씬에 배치하려면 기준 `Transform`의 `TransformPoint`를 적용하세요. Face에는 world 좌표가 없습니다.
-  `ToUnity`는 바로 선 비반전 영상을 기준으로 하며 입력 방향을 보정하지 않습니다. 웹캠 입력은 상하로 뒤집힐 수 있어 #97이 해결되기 전에는 결과의 방향과 좌우가 틀릴 수 있습니다.
+  `ToUnity`는 바로 선 비반전 영상을 기준으로 하며 입력 방향을 보정하지 않습니다. `WebcamFrameProvider`는 `videoVerticallyMirrored`가 `false`일 때만 행 순서를 뒤집어 영상의 맨 위 행부터 제출합니다. 카메라 회전은 보정하지 않습니다.
 - `MpudNormalizedLandmark`는 복사 API의 공통 float 전달 구조체입니다. 이름과 무관하게 `*World*` 메서드의 값은 model-world입니다. `visibility`·`presence`는 모델이 제공한 값만 의미가 있으며 미제공 값을 신뢰도 1로 보완하지 않습니다. Hand 대상별 score/handedness는 별도 접근자로 읽습니다. Holistic 결과에는 손 score가 없으므로 `HolisticFrameProvider`가 발행하는 Hand score는 0입니다.
 - **Unity 표시 좌표**: `OverlayMapping` 등 표시 계층에서 생성합니다. y 반전, cover-crop, 화면 비율, 미러링, 깊이 배율을 원시 결과와 혼동하지 마세요. `TrySubmit`의 `flipVertically`는 입력 행 순서 변환이지 좌우 미러링이 아닙니다.
 

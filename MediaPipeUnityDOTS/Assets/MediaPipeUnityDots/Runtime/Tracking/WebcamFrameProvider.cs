@@ -42,7 +42,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         internal Func<Color32[], Color32[]> ReadPixels;
         internal Func<int> FrameIndex = () => Time.frameCount;
-        internal Func<(bool Updated, int Width, int Height, bool Flip)> ReadMetadata;
+        internal Func<(bool Updated, int Width, int Height, bool Mirrored)> ReadMetadata;
         private int? _recordedFrame;
         private bool _pixelsPending;
         private int _width;
@@ -140,10 +140,11 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
 
             _recordedFrame = frame;
-            RecordCapture(metadata.Width, metadata.Height, metadata.Flip);
+            // GetPixels32는 텍스처 아래 행부터 읽는다. 상하 반전된 텍스처는 이미 영상의 위 행부터 나온다.
+            RecordCapture(metadata.Width, metadata.Height, !metadata.Mirrored);
         }
 
-        private (bool Updated, int Width, int Height, bool Flip) ReadWebcamMetadata()
+        private (bool Updated, int Width, int Height, bool Mirrored) ReadWebcamMetadata()
         {
             if (!_webCamTexture.didUpdateThisFrame)
             {
@@ -152,15 +153,15 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
             var width = _webCamTexture.width;
             var height = _webCamTexture.height;
-            var flip = _webCamTexture.videoVerticallyMirrored;
+            var mirrored = _webCamTexture.videoVerticallyMirrored;
             if (!_hasLoggedRuntimeMetadata && width > 0 && height > 0)
             {
                 MpudLog.Log(
-                    $"[MPUD] Webcam ready: {width}x{height} | mirrored={flip} | rotation={_webCamTexture.videoRotationAngle} | flipVerticalSubmit={flip}");
+                    $"[MPUD] Webcam ready: {width}x{height} | mirrored={mirrored} | rotation={_webCamTexture.videoRotationAngle} | flipVerticalSubmit={!mirrored}");
                 _hasLoggedRuntimeMetadata = true;
             }
 
-            return (true, width, height, flip);
+            return (true, width, height, mirrored);
         }
 
         internal void RecordCapture(int width, int height, bool flipVertically)
