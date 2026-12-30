@@ -55,8 +55,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
         private readonly ITrackerWorkerBody<TCompletion> _body;
         private readonly Thread _thread;
-        private readonly AutoResetEvent _signal = new(false);
-        private readonly ManualResetEventSlim _readyEvent = new(false);
         private readonly object _gate = new();
         private bool _hasPending;
         private TrackerWorkItem _pending;
@@ -72,7 +70,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
         private bool _faulted;
         private string _faultError;
         private bool _disposed;
-        private bool _started;
         private long _generation;
         private Exception _createError;
         private string _shutdownError;
@@ -112,26 +109,29 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             // Update 이후 완료된 한 건도 다음 Poll까지 보존한다.
             _completed = new Completion[bufferNext ? 3 : 2];
             _thread = new Thread(WorkLoop) { IsBackground = true, Name = name };
-            _started = true;
-            _thread.Start();
-            try
+            // 워커가 생성 완료를 알리기 전에 생성자가 먼저 대기에 들어가야 한다.
+            lock (_gate)
             {
-                if (!_readyEvent.Wait(createTimeoutMs))
+                _thread.Start();
+                try
                 {
-                    throw new TimeoutException($"tracker worker '{name}' create timed out.");
+                    if (!Monitor.Wait(_gate, createTimeoutMs))
+                    {
+                        throw new TimeoutException($"tracker worker '{name}' create timed out.");
+                    }
+                }
+                catch
+                {
+                    // 생성과 시간 초과가 겹쳐 이미 입력을 기다리는 워커도 깨운다.
+                    _stopRequested = true;
+                    Monitor.Pulse(_gate);
+                    throw;
                 }
 
                 if (_createError != null)
                 {
                     throw new InvalidOperationException($"tracker worker '{name}' create failed: {_createError.Message}", _createError);
                 }
-            }
-            catch
-            {
-                StopAndJoin();
-                _signal.Dispose();
-                _readyEvent.Dispose();
-                throw;
             }
         }
 
@@ -217,10 +217,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 _hasPending = true;
                 _pending = item;
                 _pending.Generation = _generation;
+                Monitor.Pulse(_gate);
+                return true;
             }
-
-            _signal.Set();
-            return true;
         }
         public bool TryTake(out Completion completion)
         {
@@ -253,9 +252,8 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 _pressure = default;
                 _hasPending = false;
                 _count = 0;
+                Monitor.Pulse(_gate);
             }
-
-            _signal.Set();
         }
 
         public void Dispose()
@@ -274,32 +272,10 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
                 _disposed = true;
                 _stopRequested = true;
+                Monitor.Pulse(_gate);
             }
 
-            StopAndJoin();
-            _signal.Dispose();
-            _readyEvent.Dispose();
-        }
-
-        private void StopAndJoin()
-        {
-            lock (_gate)
-            {
-                _stopRequested = true;
-            }
-
-            _signal.Set();
-            if (_started)
-            {
-                try
-                {
-                    _thread.Join();
-                }
-                catch (ThreadStateException)
-                {
-                    // 시작하지 않은 스레드는 Join할 수 없다.
-                }
-            }
+            _thread.Join();
         }
 
         private void WorkLoop()
@@ -311,42 +287,45 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             catch (Exception exception)
             {
                 _createError = exception;
-                _readyEvent.Set();
-                return;
             }
 
-            _readyEvent.Set();
+            lock (_gate)
+            {
+                Monitor.Pulse(_gate);
+                if (_createError != null)
+                {
+                    return;
+                }
+            }
 
             while (true)
             {
                 var item = default(TrackerWorkItem);
-                var hasItem = false;
                 var doReset = false;
-                var doStop = false;
                 lock (_gate)
                 {
+                    while (!_stopRequested && !_resetRequested && !_hasPending)
+                    {
+                        Monitor.Wait(_gate);
+                    }
+
                     if (_stopRequested)
                     {
-                        doStop = true;
+                        break;
                     }
-                    else if (_resetRequested)
+
+                    if (_resetRequested)
                     {
                         _workerBusy = true;
                         item.Generation = _generation;
                         doReset = true;
                     }
-                    else if (_hasPending)
+                    else
                     {
                         item = _pending;
                         _hasPending = false;
                         _workerBusy = true;
-                        hasItem = true;
                     }
-                }
-
-                if (doStop)
-                {
-                    break;
                 }
 
                 if (doReset)
@@ -381,12 +360,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                             _faultError = null;
                         }
                     }
-                    continue;
-                }
-
-                if (!hasItem)
-                {
-                    _signal.WaitOne();
                     continue;
                 }
 

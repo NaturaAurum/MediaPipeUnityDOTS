@@ -41,6 +41,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
             public Func<TrackerWorkItem, int> ValueOf = item => (int)item.Stamp.CaptureId;
             public bool Ok = true;
             public string Error;
+            public Action OnCreate;
             public bool FailCreate;
             public bool FailReset;
             public bool FailDestroy;
@@ -108,6 +109,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
                     _createThreadId = Thread.CurrentThread.ManagedThreadId;
                 }
 
+                OnCreate?.Invoke();
                 if (FailCreate)
                 {
                     throw new InvalidOperationException("boom-create");
@@ -574,14 +576,13 @@ namespace MediaPipeUnityDots.Tests.EditMode
             Assert.AreEqual(2L, taken.Stamp.CaptureId);
         }
 
-        [Test]
-        public void Dispose_WaitsForRunningInvoke_AndDestroysOnWorkerThread()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Dispose_WaitsForRunningInvoke_AndDestroysOnWorkerThread(bool bufferNext)
         {
             var body = new FakeBody();
-            var worker = new TrackerWorker<FakeResult>("test", body);
+            var worker = new TrackerWorker<FakeResult>("test", body, bufferNext);
             body.InvokeRelease.Reset();
-            var disposeReturned = new ManualResetEventSlim(false);
-            var disposeEntered = new ManualResetEventSlim(false);
             Exception disposeError = null;
             Thread disposer = null;
             var disposerStarted = false;
@@ -592,7 +593,6 @@ namespace MediaPipeUnityDots.Tests.EditMode
 
                 disposer = new Thread(() =>
                 {
-                    disposeEntered.Set();
                     try
                     {
                         worker.Dispose();
@@ -601,55 +601,136 @@ namespace MediaPipeUnityDots.Tests.EditMode
                     {
                         disposeError = exception;
                     }
-                    finally
-                    {
-                        disposeReturned.Set();
-                    }
-                });
+                }) { IsBackground = true };
                 disposer.Start();
                 disposerStarted = true;
 
-                try
-                {
-                    Assert.IsTrue(disposeEntered.Wait(WaitTimeoutMs), "dispose did not enter");
-                    Assert.IsFalse(disposeReturned.Wait(100), "dispose returned while invoke was blocked");
-                    Assert.IsFalse(body.DestroyEntered.IsSet, "destroy must wait for invoke");
-                }
-                finally
-                {
-                    body.InvokeRelease.Set();
-                }
-
-                Assert.IsTrue(disposeReturned.Wait(WaitTimeoutMs), "dispose did not finish");
-                Assert.IsTrue(disposer.Join(WaitTimeoutMs), "dispose thread did not join");
-                Assert.IsNull(disposeError);
-                Assert.IsTrue(body.DestroyExited.IsSet, "destroy was not called");
-                Assert.AreEqual(body.CreateThreadId, body.DestroyThreadId);
-                Assert.AreEqual(body.InvokeThreadId, body.DestroyThreadId);
+                Assert.IsTrue(WaitFor(() => !disposer.IsAlive || (disposer.ThreadState & ThreadState.WaitSleepJoin) != 0),
+                    "Dispose가 대기에 들어가지 않았다.");
+                Assert.IsTrue(disposer.IsAlive, "dispose returned while invoke was blocked");
+                Assert.IsFalse(worker.IsAccepting);
+                Assert.IsFalse(body.DestroyEntered.IsSet, "destroy must wait for invoke");
             }
             finally
             {
                 body.InvokeRelease.Set();
                 if (disposerStarted)
                 {
-                    disposeReturned.Wait(WaitTimeoutMs);
-                    disposer.Join(WaitTimeoutMs);
+                    Assert.IsTrue(disposer.Join(WaitTimeoutMs), "dispose thread did not join");
                 }
                 else
                 {
                     worker.Dispose();
                 }
             }
+
+            Assert.IsNull(disposeError);
+            Assert.IsTrue(body.DestroyExited.IsSet, "destroy was not called");
+            Assert.AreEqual(body.CreateThreadId, body.DestroyThreadId);
+            Assert.AreEqual(body.InvokeThreadId, body.DestroyThreadId);
+            CollectionAssert.AreEqual(new[] { "create", "invoke:1", "destroy" }, body.Calls);
         }
 
         [Test]
         public void CreateFailure_ThrowsFromCtor()
         {
             var body = new FakeBody { FailCreate = true };
-            Assert.Throws<InvalidOperationException>(() =>
+            var error = Assert.Throws<InvalidOperationException>(() =>
             {
                 using var _ = new TrackerWorker<FakeResult>("test", body);
             });
+            Assert.AreEqual("boom-create", error.InnerException.Message);
+            CollectionAssert.AreEqual(new[] { "create" }, body.Calls);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CreateTimeout_ReturnsBeforeCreateIsReleased(bool failCreate)
+        {
+            var body = new FakeBody { FailCreate = failCreate };
+            var error = RunControlledCreate(body, timeoutMs: 50, holdUntilReturn: true);
+            Assert.IsInstanceOf<TimeoutException>(error);
+        }
+
+        [TestCase(0, false)]
+        [TestCase(0, true)]
+        [TestCase(1, false)]
+        [TestCase(1, true)]
+        public void CreateAtTimeoutBoundary_ExitsWithOneOwner(int timeoutMs, bool failCreate)
+        {
+            var body = new FakeBody { FailCreate = failCreate };
+            var error = RunControlledCreate(body, timeoutMs, holdUntilReturn: false);
+            if (error is TimeoutException)
+            {
+                return;
+            }
+
+            if (failCreate)
+            {
+                Assert.IsInstanceOf<InvalidOperationException>(error);
+                Assert.AreEqual("boom-create", error.InnerException.Message);
+            }
+            else
+            {
+                Assert.IsNull(error);
+            }
+        }
+
+        private static Exception RunControlledCreate(FakeBody body, int timeoutMs, bool holdUntilReturn)
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            Thread workerThread = null;
+            body.OnCreate = () =>
+            {
+                workerThread = Thread.CurrentThread;
+                entered.Set();
+                release.Wait();
+            };
+
+            Exception error = null;
+            var caller = new Thread(() =>
+            {
+                try
+                {
+                    using var worker = new TrackerWorker<FakeResult>("test", body, timeoutMs);
+                }
+                catch (Exception exception)
+                {
+                    error = exception;
+                }
+            }) { IsBackground = true };
+
+            caller.Start();
+            try
+            {
+                Assert.IsTrue(entered.Wait(WaitTimeoutMs), "Create에 진입하지 않았다.");
+                if (!holdUntilReturn)
+                {
+                    release.Set();
+                }
+
+                Assert.IsTrue(caller.Join(WaitTimeoutMs), "생성자가 워커 종료를 기다리고 있다.");
+            }
+            finally
+            {
+                release.Set();
+                var callerExited = caller.Join(WaitTimeoutMs);
+                var workerExited = entered.Wait(WaitTimeoutMs) && workerThread.Join(WaitTimeoutMs);
+                Assert.IsTrue(callerExited && workerExited, "호출자 또는 워커가 종료되지 않았다.");
+            }
+
+            if (body.FailCreate)
+            {
+                CollectionAssert.AreEqual(new[] { "create" }, body.Calls);
+            }
+            else
+            {
+                CollectionAssert.AreEqual(new[] { "create", "destroy" }, body.Calls);
+                Assert.AreEqual(body.CreateThreadId, body.DestroyThreadId);
+            }
+
+            return error;
         }
     }
 }
