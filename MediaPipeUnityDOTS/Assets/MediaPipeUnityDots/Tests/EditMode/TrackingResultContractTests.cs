@@ -509,6 +509,120 @@ namespace MediaPipeUnityDots.Tests.EditMode
             }
         }
 
+        [Test]
+        public void HandLogs_ResumeWithCurrentStateAndKeepChangesAndInterval()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            using var world = new World("Hand logs");
+            var previous = World.DefaultGameObjectInjectionWorld;
+            var logging = MpudLog.Enabled;
+            var owner = new GameObject("Synthetic", typeof(WebcamFrameProvider), typeof(HandFrameProvider));
+            var body = new ScriptedBody<MpudHandResult>();
+            using var service = new HandTrackingService(body);
+            try
+            {
+                World.DefaultGameObjectInjectionWorld = world;
+                var system = world.GetOrCreateSystem<HandTrackingReadValidationSystem>();
+                var manager = world.EntityManager;
+                var entity = HandTrackingSingletonUtil.GetOrCreateSingleton(manager);
+                Assert.IsTrue(owner.TryGetComponent<HandFrameProvider>(out var provider));
+                Assert.IsTrue(owner.TryGetComponent<WebcamFrameProvider>(out var camera));
+                ConfigureProvider(provider, camera, service);
+                camera.ReadPixels = pixels => pixels;
+                typeof(HandFrameProvider).GetField("_logIntervalFrames", flags).SetValue(provider, 4);
+                var update = typeof(HandFrameProvider).GetMethod("Update", flags);
+                void Publish(int frame, int hands = 1, int side = 1, int points = 21)
+                {
+                    body.Add(HandResult(frame, hands, points, 0.25f, side));
+                    camera.RecordCapture(1, 1, false);
+                    update.Invoke(provider, null);
+                    WaitForCompleted(service, 1);
+                    update.Invoke(provider, null);
+                    system.Update(world.Unmanaged);
+                    LogAssert.NoUnexpectedReceived();
+                }
+
+                void ExpectSummary(int frame) => LogAssert.Expect(LogType.Log,
+                    new System.Text.RegularExpressions.Regex($@"^\[MPUD\] Frame #{frame} \| .*ts={frame}$"));
+                void ExpectState(int frame) => LogAssert.Expect(LogType.Log,
+                    new System.Text.RegularExpressions.Regex($@"^\[MPUD ECS\] Frame #{frame} \| .*ts={frame}$"));
+
+                MpudLog.Enabled = false;
+                Publish(1);
+                Assert.IsTrue(manager.GetComponentData<HandTrackingStatus>(entity).IsValid);
+
+                MpudLog.Enabled = true;
+                ExpectSummary(2);
+                ExpectState(2);
+                Publish(2);
+                Publish(3);
+                LogAssert.Expect(LogType.Log, "[MPUD] Submit #4, ts=3");
+                ExpectSummary(4);
+                Publish(4);
+                ExpectSummary(5);
+                ExpectState(5);
+                Publish(5, side: 0);
+                ExpectState(6);
+                Publish(6, 2, 0);
+                ExpectSummary(7);
+                ExpectState(7);
+                Publish(7, 2, 0, 20);
+
+                MpudLog.Enabled = false;
+                Publish(8, 2, 0, 20);
+                MpudLog.Enabled = true;
+                ExpectState(8);
+                system.Update(world.Unmanaged);
+                system.Update(world.Unmanaged);
+                ExpectSummary(9);
+                Publish(9, 2, 0, 20);
+                ExpectSummary(10);
+                ExpectState(10);
+                Publish(10, 0, -1, 0);
+
+                MpudLog.Enabled = false;
+                update.Invoke(provider, null);
+                MpudLog.Enabled = true;
+                ExpectSummary(11);
+                Publish(11, 0, -1, 0);
+
+                MpudLog.Enabled = false;
+                TrackingWriterOwnershipUtil.Release(manager, entity, EntityId.ToULong(provider.GetEntityId()));
+                Assert.IsTrue(TrackingWriterOwnershipUtil.TryAcquire(manager, entity, 7UL));
+                LogAssert.Expect(LogType.Warning, "[MPUD] Hand 싱글턴이 다른 프로바이더 소유라 기록을 건너뛴다.");
+                Publish(12);
+                Assert.AreEqual(11, manager.GetComponentData<HandTrackingStatus>(entity).FrameCount);
+            }
+            finally
+            {
+                MpudLog.Enabled = logging;
+                World.DefaultGameObjectInjectionWorld = previous;
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
+        [Test]
+        public void HandLogs_DisabledStillReportsMissingBufferAndDuplicateSingleton()
+        {
+            using var world = new World("Hand validation");
+            var logging = MpudLog.Enabled;
+            try
+            {
+                MpudLog.Enabled = false;
+                var system = world.GetOrCreateSystem<HandTrackingReadValidationSystem>();
+                world.EntityManager.CreateEntity(typeof(HandTrackingStatus));
+                LogAssert.Expect(LogType.Error, "[MPUD ECS] HandTrackingReadValidationSystem could not find LandmarkElement buffer.");
+                system.Update(world.Unmanaged);
+                world.EntityManager.CreateEntity(typeof(HandTrackingStatus));
+                LogAssert.Expect(LogType.Error, "[MPUD ECS] HandTrackingReadValidationSystem found multiple HandTrackingStatus entities.");
+                system.Update(world.Unmanaged);
+            }
+            finally
+            {
+                MpudLog.Enabled = logging;
+            }
+        }
+
         private static void ConfigureProvider(Component provider, WebcamFrameProvider camera, IDisposable service)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -1024,7 +1138,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
             }
         }
 
-        private static MpudHandResult HandResult(long timestampUs, int handCount, int landmarkCount, float x)
+        private static MpudHandResult HandResult(long timestampUs, int handCount, int landmarkCount, float x, int handedness = 1)
         {
             var result = default(MpudHandResult);
             Fill(ref result, pointer =>
@@ -1033,7 +1147,13 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 WriteInt64(pointer, typeof(MpudHandResult), "timestampUs", timestampUs);
                 var data = Offset(typeof(MpudHandResult), "handData");
                 Marshal.WriteInt32(pointer, data, landmarkCount);
-                Marshal.WriteInt32(pointer, data + 4, 1);
+                Marshal.WriteInt32(pointer, data + 4, handedness);
+                if (handCount == 2)
+                {
+                    var second = data + (MpudHandResult.ExpectedSize - data) / MpudHandResult.MaxHands;
+                    Marshal.WriteInt32(pointer, second, landmarkCount);
+                    Marshal.WriteInt32(pointer, second + 4, 1 - handedness);
+                }
                 WriteFloat(pointer, data + 8, 0.9f);
                 if (landmarkCount > 0)
                 {
