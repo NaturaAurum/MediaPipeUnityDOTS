@@ -242,6 +242,10 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             }
         }
 
+        private TrackingResultStatus MissingPartStatus => _service.LatestStatus == TrackingResultStatus.Success
+            ? TrackingResultStatus.NoDetection
+            : _service.LatestStatus;
+
         private void PushFaceToEcs(EntityManager entityManager)
         {
             var count = _service.CopyLatestFaceTo(_faceCopyBuffer);
@@ -291,7 +295,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 _service.LatestCaptureId,
                 _service.LatestCaptureTimestampUs,
                 _service.LatestCaptureEpoch,
-                _service.LatestStatus);
+                MissingPartStatus);
         }
 
         private void PushPoseToEcs(EntityManager entityManager)
@@ -371,7 +375,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 _service.LatestCaptureId,
                 _service.LatestCaptureTimestampUs,
                 _service.LatestCaptureEpoch,
-                _service.LatestStatus);
+                MissingPartStatus);
         }
 
         private void PushHandsToEcs(EntityManager entityManager)
@@ -392,7 +396,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                     _service.LatestCaptureId,
                     _service.LatestCaptureTimestampUs,
                     _service.LatestCaptureEpoch,
-                    _service.LatestStatus);
+                    MissingPartStatus);
                 return;
             }
 
@@ -400,7 +404,6 @@ namespace MediaPipeUnityDots.Runtime.Tracking
             {
                 IsValid = true,
                 HandCount = handCount,
-                Handedness = 0,
                 Score = MissingHandScore,
                 LandmarkCount = leftCount > 0 ? leftCount : rightCount,
                 TimestampUs = _service.LatestTimestampUs,
@@ -433,8 +436,9 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 WriteHandSlot(landmarks, slot, slot, _handCopyBuffer, rightCount);
                 status.HandednessList.Add(1);
                 status.ScoreList.Add(MissingHandScore);
-                slot++;
             }
+
+            status.Handedness = status.HandednessList[0];
 
             var world = entityManager.GetBuffer<HandWorldLandmarkElement>(_handSingleton);
             if (world.Length != handCount * 21)
