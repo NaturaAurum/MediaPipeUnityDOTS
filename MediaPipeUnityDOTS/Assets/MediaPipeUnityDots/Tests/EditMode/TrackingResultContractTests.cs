@@ -419,7 +419,6 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 camera.ReadPixels = pixels => pixels;
                 var cameraUpdate = typeof(WebcamFrameProvider).GetMethod("Update", flags);
                 void Invoke(string method) => type.GetMethod(method, flags | BindingFlags.Public).Invoke(provider, null);
-                void Set(string field, object value) => type.GetField(field, flags).SetValue(provider, value);
                 var service = CreateService(type, item =>
                 {
                     if (item.Stamp.CaptureId == 1)
@@ -428,15 +427,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
                         release.Wait(WaitTimeoutMs);
                     }
                 });
-                Set("_service", service);
-                Set("_webcamSource", camera);
-                foreach (var field in type.GetFields(flags))
-                {
-                    if (field.FieldType == typeof(MpudNormalizedLandmark[]))
-                        field.SetValue(provider, new MpudNormalizedLandmark[MpudFaceResult.LandmarksPerFace]);
-                }
-                if (type == typeof(FaceFrameProvider))
-                    Set("_blendshapeCopyBuffer", new float[MpudFaceResult.BlendshapesPerFace]);
+                ConfigureProvider(provider, camera, service);
 
                 Invoke("Update");
                 cameraUpdate.Invoke(camera, null);
@@ -513,6 +504,173 @@ namespace MediaPipeUnityDots.Tests.EditMode
             finally
             {
                 release.Set();
+                UnityEngine.Object.DestroyImmediate(owner);
+                World.DefaultGameObjectInjectionWorld = previous;
+            }
+        }
+
+        private static void ConfigureProvider(Component provider, WebcamFrameProvider camera, IDisposable service)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = provider.GetType();
+            void Set(string field, object value) => type.GetField(field, flags).SetValue(provider, value);
+            Set("_service", service);
+            Set("_webcamSource", camera);
+            foreach (var field in type.GetFields(flags))
+            {
+                if (field.FieldType == typeof(MpudNormalizedLandmark[]))
+                    field.SetValue(provider, new MpudNormalizedLandmark[MpudFaceResult.LandmarksPerFace]);
+            }
+            if (type == typeof(FaceFrameProvider))
+                Set("_blendshapeCopyBuffer", new float[MpudFaceResult.BlendshapesPerFace]);
+        }
+
+        [TestCase(TrackingResultStatus.Success, true, false)]
+        [TestCase(TrackingResultStatus.Success, false, true)]
+        [TestCase(TrackingResultStatus.Success, false, false, 0)]
+        [TestCase(TrackingResultStatus.Success, false, false, 1)]
+        [TestCase(TrackingResultStatus.Success, false, false, 0, 1)]
+        [TestCase(TrackingResultStatus.NoDetection, false, false)]
+        [TestCase(TrackingResultStatus.Error, false, false)]
+        [TestCase(TrackingResultStatus.Stale, false, false)]
+        [TestCase(TrackingResultStatus.Reset, false, false)]
+        [TestCase(TrackingResultStatus.Waiting, true, true, 0, 1)]
+        public void HolisticProvider_PublishesPerPartAfterFullDetection(
+            TrackingResultStatus next, bool hasFace, bool hasPose, params int[] sides)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            const int handSize = MpudHolisticResult.HandLandmarks;
+            using var world = new World("Holistic publication");
+            var previous = World.DefaultGameObjectInjectionWorld;
+            var type = typeof(HolisticFrameProvider);
+            var owner = new GameObject("Synthetic", typeof(WebcamFrameProvider), type);
+            var body = new ScriptedBody<MpudHolisticResult>();
+            using var service = new HolisticTrackingService(body);
+            try
+            {
+                World.DefaultGameObjectInjectionWorld = world;
+                Assert.IsTrue(owner.TryGetComponent<HolisticFrameProvider>(out var provider));
+                Assert.IsTrue(owner.TryGetComponent<WebcamFrameProvider>(out var camera));
+                ConfigureProvider(provider, camera, service);
+                type.GetField("_publishContinuity", flags).SetValue(provider, true);
+                var update = type.GetMethod("Update", flags);
+                camera.BumpCaptureEpoch();
+                camera.ReadPixels = pixels => pixels;
+                HolisticResult(1_000_000, out var result, handSize);
+                result.faceLandmarkCount = MpudHolisticResult.FaceLandmarks;
+                result.poseLandmarkCount = MpudHolisticResult.PoseLandmarks;
+
+                void Publish(string error = null)
+                {
+                    body.Add(result, error == null, error);
+                    camera.RecordCapture(1, 1, false);
+                    Assert.IsTrue(service.TrySubmitLatest(camera));
+                    WaitForCompleted(service, 1);
+                    update.Invoke(provider, null);
+                }
+
+                Publish();
+                var manager = world.EntityManager;
+                var face = FaceTrackingSingletonUtil.GetOrCreateSingleton(manager);
+                var pose = PoseTrackingSingletonUtil.GetOrCreateSingleton(manager);
+                var hand = HandTrackingSingletonUtil.GetOrCreateSingleton(manager);
+                DynamicBuffer<LandmarkContinuityElement> Tokens(Entity entity) =>
+                    manager.GetBuffer<LandmarkContinuityElement>(entity, true);
+                Assert.AreEqual(MpudHolisticResult.FaceLandmarks, manager.GetBuffer<FaceLandmarkElement>(face).Length);
+                Assert.AreEqual(MpudHolisticResult.PoseLandmarks, manager.GetBuffer<PoseWorldLandmarkElement>(pose).Length);
+                Assert.AreEqual(2 * handSize, manager.GetBuffer<HandWorldLandmarkElement>(hand).Length);
+                Assert.AreEqual((1, 1, 2), (Tokens(face).Length, Tokens(pose).Length, Tokens(hand).Length));
+
+                switch (next)
+                {
+                    case TrackingResultStatus.Waiting:
+                        // 같은 결과를 다시 쓰면 같은 시각에 새 토큰이 생긴다.
+                        var before = (Tokens(face)[0].Token, Tokens(pose)[0].Token, Tokens(hand)[0].Token);
+                        update.Invoke(provider, null);
+                        Assert.AreEqual(before, (Tokens(face)[0].Token, Tokens(pose)[0].Token, Tokens(hand)[0].Token));
+                        break;
+                    case TrackingResultStatus.Reset:
+                        provider.ResetTracker();
+                        break;
+                    case TrackingResultStatus.Error:
+                        LogAssert.Expect(LogType.Error, "[MPUD] holistic failure");
+                        Publish("holistic failure");
+                        break;
+                    case TrackingResultStatus.Stale:
+                        Publish();
+                        break;
+                    default:
+                        result.timestampUs += 33_333;
+                        result.faceLandmarkCount = hasFace ? MpudHolisticResult.FaceLandmarks : 0;
+                        result.poseLandmarkCount = hasPose ? MpudHolisticResult.PoseLandmarks : 0;
+                        result.leftHandLandmarkCount = Array.IndexOf(sides, 0) >= 0 ? handSize : 0;
+                        result.rightHandLandmarkCount = Array.IndexOf(sides, 1) >= 0 ? handSize : 0;
+                        Publish();
+                        break;
+                }
+
+                var overall = next == TrackingResultStatus.Waiting ? TrackingResultStatus.Success : next;
+                Assert.AreEqual(overall, service.LatestStatus);
+                var missing = overall == TrackingResultStatus.Success ? TrackingResultStatus.NoDetection : overall;
+                var stamp = camera.LatestStamp;
+                var capture = service.LatestMetadata.HasResult
+                    ? (result.timestampUs, next == TrackingResultStatus.Waiting ? 1L : 2L, stamp.CaptureId, stamp.CaptureTimestampUs, stamp.CaptureEpoch)
+                    : default;
+
+                var f = manager.GetComponentData<FaceTrackingStatus>(face);
+                Assert.AreEqual(hasFace ? TrackingResultStatus.Success : missing, f.ResultStatus);
+                Assert.AreEqual((hasFace, hasFace ? 1 : 0, hasFace ? MpudHolisticResult.FaceLandmarks : 0),
+                    (f.IsValid, f.FaceCount, f.LandmarkCount));
+                Assert.AreEqual(capture, (f.TimestampUs, f.FrameCount, f.CaptureId, f.CaptureTimestampUs, f.CaptureEpoch));
+                var facePoints = manager.GetBuffer<FaceLandmarkElement>(face, true);
+                Assert.AreEqual(f.LandmarkCount, facePoints.Length);
+                Assert.Zero(manager.GetBuffer<FaceBlendshapeElement>(face, true).Length);
+                Assert.AreEqual(f.FaceCount, Tokens(face).Length);
+                if (hasFace) Assert.AreEqual(0.3f, facePoints[0].X);
+
+                var p = manager.GetComponentData<PoseTrackingStatus>(pose);
+                Assert.AreEqual(hasPose ? TrackingResultStatus.Success : missing, p.ResultStatus);
+                Assert.AreEqual((hasPose, hasPose ? 1 : 0, hasPose ? MpudHolisticResult.PoseLandmarks : 0),
+                    (p.IsValid, p.PoseCount, p.LandmarkCount));
+                Assert.AreEqual(capture, (p.TimestampUs, p.FrameCount, p.CaptureId, p.CaptureTimestampUs, p.CaptureEpoch));
+                var posePoints = manager.GetBuffer<PoseLandmarkElement>(pose, true);
+                var poseWorld = manager.GetBuffer<PoseWorldLandmarkElement>(pose, true);
+                Assert.AreEqual(p.LandmarkCount, posePoints.Length);
+                Assert.AreEqual(p.LandmarkCount, poseWorld.Length);
+                Assert.AreEqual(p.PoseCount, Tokens(pose).Length);
+                if (hasPose) Assert.AreEqual((0.4f, 0.7f), (posePoints[0].X, poseWorld[0].X));
+
+                var h = manager.GetComponentData<HandTrackingStatus>(hand);
+                var hasHands = sides.Length > 0;
+                Assert.AreEqual(hasHands ? TrackingResultStatus.Success : missing, h.ResultStatus);
+                Assert.AreEqual((hasHands, sides.Length, hasHands ? handSize : 0),
+                    (h.IsValid, h.HandCount, h.LandmarkCount));
+                Assert.AreEqual(capture, (h.TimestampUs, h.FrameCount, h.CaptureId, h.CaptureTimestampUs, h.CaptureEpoch));
+                Assert.AreEqual(hasHands ? sides[0] : -1, h.Handedness);
+                Assert.AreEqual(sides.Length, h.HandednessList.Length);
+                Assert.AreEqual(sides.Length, h.ScoreList.Length);
+                Assert.Zero(h.Score);
+                Assert.AreEqual(sides.Length, Tokens(hand).Length);
+                var points = manager.GetBuffer<LandmarkElement>(hand, true);
+                var model = manager.GetBuffer<HandWorldLandmarkElement>(hand, true);
+                Assert.AreEqual(sides.Length * handSize, points.Length);
+                Assert.AreEqual(points.Length, model.Length);
+                for (var slot = 0; slot < sides.Length; slot++)
+                {
+                    Assert.AreEqual(sides[slot], h.HandednessList[slot]);
+                    Assert.Zero(h.ScoreList[slot]);
+                    var start = slot * handSize;
+                    Assert.AreEqual(sides[slot] == 0 ? 0.5f : 0.6f, points[start].X);
+                    Assert.AreEqual(sides[slot] == 0 ? 0.8f : 0.9f, model[start].X);
+                    for (var i = start; i < start + handSize; i++)
+                    {
+                        Assert.AreEqual(slot, points[i].HandIndex);
+                        Assert.AreEqual(slot, model[i].HandIndex);
+                    }
+                }
+            }
+            finally
+            {
                 UnityEngine.Object.DestroyImmediate(owner);
                 World.DefaultGameObjectInjectionWorld = previous;
             }
@@ -931,9 +1089,14 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 var pose = data + 478 * 5 * sizeof(float);
                 WriteLandmark(pointer, pose, 0.4f);
                 var left = pose + 33 * 5 * sizeof(float);
-                WriteLandmark(pointer, left, 0.5f);
                 var right = left + 21 * 5 * sizeof(float);
-                WriteLandmark(pointer, right, 0.6f);
+                // 양손의 영역을 분리해 각 슬롯에 연속성 토큰이 생기게 한다.
+                for (var i = 0; i < handCount; i++)
+                {
+                    var offset = i * 5 * sizeof(float);
+                    WriteLandmark(pointer, left + offset, 0.5f + i * 0.002f);
+                    WriteLandmark(pointer, right + offset, 0.6f + i * 0.002f);
+                }
                 var poseWorld = right + 21 * 5 * sizeof(float);
                 WriteLandmark(pointer, poseWorld, 0.7f);
                 var leftWorld = poseWorld + 33 * 5 * sizeof(float);
@@ -1003,7 +1166,8 @@ namespace MediaPipeUnityDots.Tests.EditMode
             private readonly Queue<Plan> _plans = new();
             public Action<TrackerWorkItem> OnInvoke;
 
-            public void Add(T result, bool ok = true, string error = null)
+            // Mono의 값 인자 복사 한도를 넘는 Holistic 결과는 큐에 넣을 때도 참조로 전달한다.
+            public void Add(in T result, bool ok = true, string error = null)
             {
                 _plans.Enqueue(new Plan { Result = result, Ok = ok, Error = error });
             }
@@ -1029,7 +1193,7 @@ namespace MediaPipeUnityDots.Tests.EditMode
             {
             }
 
-            private struct Plan
+            private sealed class Plan
             {
                 public T Result;
                 public bool Ok;
