@@ -461,7 +461,7 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                         X = filteredWorld.x,
                         Y = filteredWorld.y,
                         Z = filteredWorld.z,
-                        Visibility = 0f,
+                        Visibility = world.Visibility,
                         Presence = 0f,
                         Target = target,
                         Index = index,
