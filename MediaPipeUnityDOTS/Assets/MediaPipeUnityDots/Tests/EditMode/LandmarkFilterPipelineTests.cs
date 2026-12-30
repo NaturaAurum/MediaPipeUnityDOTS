@@ -366,6 +366,79 @@ namespace MediaPipeUnityDots.Tests.EditMode
             Assert.AreEqual(0.9f, manager.GetBuffer<FilteredLandmarkElement>(handOutput)[0].X);
         }
 
+        [TestCase(1, false)]
+        [TestCase(1, true)]
+        [TestCase(2, false)]
+        [TestCase(2, true)]
+        public void EcsFilter_PreservesPoseWorldVisibilityPerTargetAndJoint(int poseCount, bool enabled)
+        {
+            const int stride = MpudPoseResult.LandmarksPerPose;
+            using var world = new World("Pose world visibility");
+            var manager = world.EntityManager;
+            var system = world.GetOrCreateSystem<LandmarkFilterSystem>();
+            var source = PoseTrackingSingletonUtil.GetOrCreateSingleton(manager);
+            var settings = OneEuroFilterSettings.Default;
+            settings.Enabled = enabled ? 1 : 0;
+            manager.CreateSingleton(settings);
+            var continuity = manager.AddBuffer<LandmarkContinuityElement>(source);
+            for (var target = 0; target < poseCount; target++)
+                continuity.Add(new LandmarkContinuityElement { Token = (ulong)target + 1 });
+
+            using var query = manager.CreateEntityQuery(typeof(FilteredLandmarkStatus));
+            using var outputs = query.ToEntityArray(Allocator.Temp);
+            var output = Entity.Null;
+            foreach (var entity in outputs)
+                if (manager.GetComponentData<FilteredLandmarkStatus>(entity).Tracker == LandmarkTracker.Pose)
+                    output = entity;
+            Assert.AreNotEqual(Entity.Null, output);
+
+            var count = poseCount * stride;
+            var image = new PoseLandmarkElement[count];
+            var model = new PoseWorldLandmarkElement[count];
+            var destination = new MpudNormalizedLandmark[count];
+            var rawImage = manager.GetBuffer<PoseLandmarkElement>(source);
+            var rawWorld = manager.GetBuffer<PoseWorldLandmarkElement>(source);
+            for (var frame = 0; frame < 2; frame++)
+            {
+                var time = 1_000_000L + frame * 33_333L;
+                manager.SetComponentData(source, new PoseTrackingStatus { IsValid = true, PoseCount = poseCount, TimestampUs = time });
+                for (var i = 0; i < count; i++)
+                {
+                    var target = i / stride;
+                    var visibility = (i + frame) % count / (count - 1f);
+                    image[i] = new PoseLandmarkElement { PoseIndex = target, X = frame };
+                    model[i] = new PoseWorldLandmarkElement { PoseIndex = target, X = frame, Visibility = visibility };
+                }
+                rawImage.CopyFrom(image);
+                rawWorld.CopyFrom(model);
+                system.Update(world.Unmanaged);
+
+                var status = manager.GetComponentData<FilteredLandmarkStatus>(output);
+                var normalized = manager.GetBuffer<FilteredLandmarkElement>(output);
+                var filtered = manager.GetBuffer<FilteredWorldLandmarkElement>(output);
+                Assert.AreEqual(time, status.TimestampUs);
+                Assert.AreEqual(count, filtered.Length);
+                Assert.IsTrue(FilteredLandmarkReader.TryCopyWorld(in status, filtered, destination, out var copied));
+                Assert.AreEqual(count, copied);
+                for (var i = 0; i < count; i++)
+                {
+                    Assert.AreEqual(image[i], rawImage[i]);
+                    Assert.AreEqual(model[i], rawWorld[i]);
+                    Assert.AreEqual(i / stride, filtered[i].Target);
+                    Assert.AreEqual(i % stride, filtered[i].Index);
+                    Assert.AreEqual(model[i].Visibility, filtered[i].Visibility);
+                    Assert.AreEqual(model[i].Visibility, destination[i].visibility);
+                    Assert.Zero(destination[i].presence);
+                    Assert.Zero(normalized[i].Visibility);
+                    Assert.Zero(normalized[i].Presence);
+                }
+                if (enabled && frame == 1)
+                    Assert.That(destination[0].x, Is.GreaterThan(0f).And.LessThan(1f));
+                else
+                    Assert.AreEqual((float)frame, destination[0].x);
+            }
+        }
+
         [TestCase(LandmarkTracker.Hand, 480)]
         [TestCase(LandmarkTracker.Hand, 360)]
         [TestCase(LandmarkTracker.Face, 480)]
