@@ -109,23 +109,24 @@ namespace MediaPipeUnityDots.Runtime.Tracking
 
 
             var resultStatus = _service.Poll();
+            if (!MpudLog.Enabled)
+            {
+                _hasLoggedFrameSummary = false;
+            }
+            else if ((resultStatus == TrackingResultStatus.Success || resultStatus == TrackingResultStatus.NoDetection)
+                && ShouldLogFrameSummary())
+            {
+                _hasLoggedFrameSummary = true;
+                _lastLoggedFrameIsValid = _service.LatestIsValid;
+                _lastLoggedFrameHandedness = _service.LatestHandedness;
+                _lastLoggedFrameLandmarkCount = _service.LatestLandmarkCount;
+
+                MpudLog.Log(
+                    $"[MPUD] Frame #{_service.LatestFrameCount} | Status={resultStatus} | Hands={_service.LatestHandCount} | Handedness={_service.LatestHandedness} | Score={_service.LatestScore:F2} | Landmarks={_service.LatestLandmarkCount} | ts={_service.LatestTimestampUs}");
+            }
+
             if (resultStatus != TrackingResultStatus.Waiting)
             {
-                if (resultStatus == TrackingResultStatus.Success
-                    || resultStatus == TrackingResultStatus.NoDetection)
-                {
-                    if (ShouldLogFrameSummary())
-                    {
-                        _hasLoggedFrameSummary = true;
-                        _lastLoggedFrameIsValid = _service.LatestIsValid;
-                        _lastLoggedFrameHandedness = _service.LatestHandedness;
-                        _lastLoggedFrameLandmarkCount = _service.LatestLandmarkCount;
-
-                        MpudLog.Log(
-                            $"[MPUD] Frame #{_service.LatestFrameCount} | Status={resultStatus} | Hands={_service.LatestHandCount} | Handedness={_service.LatestHandedness} | Score={_service.LatestScore:F2} | Landmarks={_service.LatestLandmarkCount} | ts={_service.LatestTimestampUs}");
-                    }
-                }
-
                 if (TryGetEntityManager(out var entityManager)
                     && (resultStatus == TrackingResultStatus.Error
                         || resultStatus == TrackingResultStatus.Stale

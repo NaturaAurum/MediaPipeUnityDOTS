@@ -8,7 +8,6 @@ namespace MediaPipeUnityDots.Runtime.Ecs
     {
         private long _lastLoggedTimestampUs;
         private long _lastLoggedFrameCount;
-        private bool _hasLoggedState;
         private bool _hasReportedState;
         private bool _lastReportedIsValid;
         private int _lastReportedHandedness;
@@ -51,14 +50,19 @@ namespace MediaPipeUnityDots.Runtime.Ecs
                 return;
             }
 
-            if (_hasLoggedState && status.TimestampUs == _lastLoggedTimestampUs && status.FrameCount == _lastLoggedFrameCount)
+            if (!MpudLog.Enabled)
+            {
+                _hasReportedState = false;
+                return;
+            }
+
+            if (_hasReportedState && status.TimestampUs == _lastLoggedTimestampUs && status.FrameCount == _lastLoggedFrameCount)
             {
                 return;
             }
 
             var landmarks = SystemAPI.GetBuffer<LandmarkElement>(singletonEntity);
 
-            _hasLoggedState = true;
             _lastLoggedTimestampUs = status.TimestampUs;
             _lastLoggedFrameCount = status.FrameCount;
 
