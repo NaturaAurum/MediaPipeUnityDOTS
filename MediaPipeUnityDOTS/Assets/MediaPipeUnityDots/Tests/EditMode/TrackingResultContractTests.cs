@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using MediaPipeUnityDots.Runtime.Ecs;
 using MediaPipeUnityDots.Runtime.Interop;
 using MediaPipeUnityDots.Runtime.Tracking;
@@ -1053,6 +1054,189 @@ namespace MediaPipeUnityDots.Tests.EditMode
                 releaseFirst.Set();
                 releaseSecond.Set();
                 UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Holistic_FinalRejection_DoesNotReopenAcceptedCaptures(bool lateRetry)
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var stamps = new List<CaptureStamp>();
+            var invoked = new List<long>();
+            var inputs = new List<Color32[]>();
+            var published = new List<long>();
+            var body = new HolisticBody();
+            body.OnInvoke = item =>
+            {
+                if (item.Stamp.CaptureId == 2)
+                {
+                    entered.Set();
+                    release.Wait();
+                }
+
+                // B를 복사한 뒤에 읽어 실행 중인 입력이 덮이지 않았는지도 확인한다.
+                invoked.Add(item.Pixels[0].r);
+                inputs.Add(item.Pixels);
+            };
+
+            using var service = new HolisticTrackingService(body);
+            var owner = new GameObject("Synthetic", typeof(WebcamFrameProvider));
+            try
+            {
+                Assert.IsTrue(owner.TryGetComponent<WebcamFrameProvider>(out var camera));
+                camera.ReadPixels = pixels =>
+                {
+                    pixels[0].r = (byte)camera.LatestCaptureId;
+                    return pixels;
+                };
+
+                void Capture()
+                {
+                    camera.RecordCapture(1, 1, false);
+                    stamps.Add(camera.LatestStamp);
+                }
+
+                void Drain(int count)
+                {
+                    WaitForCompleted(service, count);
+                    for (; count > 0; count--)
+                    {
+                        Assert.AreEqual(TrackingResultStatus.Success, service.Poll(), service.LatestError);
+                        var id = service.LatestCaptureId;
+                        Assert.AreEqual(stamps[(int)id - 1],
+                            new CaptureStamp(id, service.LatestCaptureTimestampUs, service.LatestCaptureEpoch));
+                        published.Add(id);
+                    }
+                }
+
+                bool Replay(int id)
+                {
+                    var pixels = new[] { new Color32((byte)id, 0, 0, 0) };
+                    if (!service.TrySubmit(pixels, 1, 1, false, stamps[id - 1]))
+                        return false;
+                    Drain(1);
+                    return true;
+                }
+
+                Capture();
+                Assert.IsTrue(service.TrySubmitLatest(camera));
+                // 일반 제출은 남은 완료가 1건, LateUpdate 재시도는 2건일 때 거절된다.
+                var completed = lateRetry ? 2 : 1;
+                if (lateRetry)
+                    WaitForCompleted(service, 1);
+                else
+                    Drain(1);
+                Capture();
+                Assert.IsTrue(service.TrySubmitLatest(camera, lateRetry));
+                Assert.IsTrue(entered.Wait(WaitTimeoutMs));
+
+                Capture();
+                Assert.IsFalse(CompleteBeforeFinalSubmit(
+                    service, camera, () => service.TrySubmitLatest(camera, lateRetry), release, completed));
+                Drain(completed);
+
+                // 오래된 순서로 넣어야 기록이 지워졌을 때 두 캡처의 재접수가 모두 드러난다.
+                var older = Replay(1);
+                var accepted = Replay(2);
+                Assert.IsTrue(service.TrySubmitLatest(camera, lateRetry), "rejected capture must be retryable");
+                Drain(1);
+                Capture();
+                Assert.IsTrue(service.TrySubmitLatest(camera, lateRetry), "newer capture must be accepted");
+                Drain(1);
+                Assert.AreEqual(
+                    (false, false, "1,2,3,4", "1,2,3,4"),
+                    (older, accepted, string.Join(",", invoked), string.Join(",", published)),
+                    "(older reaccepted, accepted reaccepted, invoked, published)");
+                Assert.AreEqual(TrackingResultStatus.Waiting, service.Poll());
+                for (var i = 1; i < inputs.Count; i++)
+                    Assert.AreNotSame(inputs[i - 1], inputs[i]);
+
+                camera.BumpCaptureEpoch();
+                stamps[3] = camera.LatestStamp;
+                Assert.IsTrue(service.TrySubmitLatest(camera, lateRetry), "new epoch must reopen");
+                Drain(1);
+                Assert.IsFalse(Replay(1));
+                service.ResetTracker();
+                Assert.IsTrue(SpinWait.SpinUntil(() => Replay(1), WaitTimeoutMs), "explicit reset must reopen");
+            }
+            finally
+            {
+                release.Set();
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
+        /// <summary>
+        /// submit의 사전 확인과 최종 접수 사이에 실행 중인 입력을 완료시킨다.
+        /// lock은 진입할 때마다 _gate를 읽으므로, 사전 확인에서 멈춘 동안 잠금을 바꾸면
+        /// 제품 코드에 훅을 두지 않고 최종 접수 직전에 다시 멈출 수 있다.
+        /// </summary>
+        private static bool CompleteBeforeFinalSubmit(
+            HolisticTrackingService service, WebcamFrameProvider camera, Func<bool> submit, ManualResetEventSlim release, int completed)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var worker = typeof(HolisticTrackingService).GetField("_worker", flags).GetValue(service);
+            var gateField = worker.GetType().GetField("_gate", flags);
+            var workerGate = gateField.GetValue(worker);
+            var finalGate = new object();
+            var clock = typeof(HolisticTrackingService).GetField("_timestampGenerator", flags).GetValue(service);
+            var lastTimestamp = clock.GetType().GetField("_lastTimestampUs", flags);
+            var previousTimestamp = (long)lastTimestamp.GetValue(clock);
+            var submitter = Thread.CurrentThread;
+            bool IsBlocked() => (submitter.ThreadState & ThreadState.WaitSleepJoin) != 0;
+
+            using var reading = new ManualResetEventSlim();
+            using var locked = new ManualResetEventSlim();
+            var resumed = 0;
+            var readPixels = camera.ReadPixels;
+            // 픽셀 읽기는 TrySubmitLatest의 첫 확인 뒤, TrySubmit의 사전 확인 앞에 있다.
+            camera.ReadPixels = pixels =>
+            {
+                reading.Set();
+                locked.Wait(WaitTimeoutMs);
+                Volatile.Write(ref resumed, 1);
+                return readPixels(pixels);
+            };
+            var control = Task.Run(() =>
+            {
+                Assert.IsTrue(reading.Wait(WaitTimeoutMs), "submit did not read pixels");
+                lock (finalGate)
+                {
+                    try
+                    {
+                        lock (workerGate)
+                        {
+                            locked.Set();
+                            Assert.IsTrue(SpinWait.SpinUntil(
+                                () => Volatile.Read(ref resumed) == 1 && IsBlocked(), WaitTimeoutMs), "precheck not reached");
+                            gateField.SetValue(worker, finalGate);
+                        }
+
+                        // 제출 시각은 사전 확인을 통과한 뒤에만 발급되므로 이후 대기는 최종 접수뿐이다.
+                        Assert.IsTrue(SpinWait.SpinUntil(
+                            () => (long)lastTimestamp.GetValue(clock) != previousTimestamp && IsBlocked(), WaitTimeoutMs),
+                            "final submit not reached");
+                    }
+                    finally
+                    {
+                        gateField.SetValue(worker, workerGate);
+                    }
+
+                    release.Set();
+                    WaitForCompleted(service, completed);
+                }
+            });
+
+            try
+            {
+                return submit();
+            }
+            finally
+            {
+                camera.ReadPixels = readPixels;
+                control.GetAwaiter().GetResult();
             }
         }
 

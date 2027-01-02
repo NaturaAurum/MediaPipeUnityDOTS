@@ -115,7 +115,7 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 throw new ArgumentException("pixels length must match width * height.", nameof(pixels));
             }
 
-            if (!_submitGate.Offer(stamp))
+            if (!_submitGate.CanOffer(stamp))
             {
                 return false;
             }
@@ -134,12 +134,13 @@ namespace MediaPipeUnityDots.Runtime.Tracking
                 SubmitTimestampUs = submitTimestampUs,
             };
 
+            // 사전 확인 뒤 이전 추론이 끝나면 거절될 수 있다. 수락된 캡처만 기록한다.
             if (!_worker.TrySubmit(in item, lateRetry))
             {
-                _submitGate.Reset();
                 return false;
             }
 
+            _submitGate.Offer(stamp);
             _useAlternate = !_useAlternate;
             _stampMap.Register(submitTimestampUs, stamp);
             return true;
